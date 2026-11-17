@@ -7,7 +7,11 @@ from PySide6.QtWidgets import QTableWidgetItem
 
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.core.entry_filter import should_enter_by_score
-from upbit_autotrader.strategies.meta_signal import MetaSignalInput, StrategyPerformanceTracker, evaluate_meta_signal
+from upbit_autotrader.strategies.meta_signal import (
+    MetaSignalInput,
+    StrategyPerformanceTracker,
+    evaluate_meta_signal,
+)
 
 
 def calculate_entry_score(self, ticker, curr_price, info, snapshot=None):
@@ -198,7 +202,9 @@ def _check_buy_condition(self, ticker, curr, info):
     use_ob_guard = bool(getattr(self, "chk_use_orderbook_guard", None) and self.chk_use_orderbook_guard.isChecked())
     if use_ob_guard and hasattr(self, "_api_get_orderbook"):
         try:
-            from upbit_autotrader.execution.orderbook_guard import analyze_orderbook_depth
+            from upbit_autotrader.execution.orderbook_guard import (
+                analyze_orderbook_depth,
+            )
             ob_list = self._api_get_orderbook(ticker, count=5)
             if ob_list and isinstance(ob_list, list):
                 max_spread = float(self.spin_max_orderbook_spread_bps.value()) if hasattr(self, "spin_max_orderbook_spread_bps") else 40.0

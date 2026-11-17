@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-
 Config = cast(Any, None)
 time = cast(Any, None)
 

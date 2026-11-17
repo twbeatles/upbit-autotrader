@@ -5,13 +5,7 @@ Upbit Advanced Indicators v1.0
 Williams %R, CCI, OBV, Ichimoku Cloud, Pivot Points, Parabolic SAR
 """
 
-import pyupbit
-import pandas as pd
-import numpy as np
-from dataclasses import dataclass
-from typing import Any,  Optional, Tuple, List, Dict
-from datetime import datetime
-
+from typing import Any, List, Optional, Tuple
 
 from .models import IchimokuData, PivotPoints
 
@@ -100,18 +94,18 @@ class TrendIndicatorsMixin:
             
         # 전일 데이터
         prev = df.iloc[-2]
-        h, l, c = prev['high'], prev['low'], prev['close']
-        
-        pivot = (h + l + c) / 3
+        h, low, c = prev['high'], prev['low'], prev['close']
+
+        pivot = (h + low + c) / 3
         
         return PivotPoints(
             pivot=pivot,
-            r1=2 * pivot - l,
-            r2=pivot + (h - l),
-            r3=h + 2 * (pivot - l),
+            r1=2 * pivot - low,
+            r2=pivot + (h - low),
+            r3=h + 2 * (pivot - low),
             s1=2 * pivot - h,
-            s2=pivot - (h - l),
-            s3=l - 2 * (h - pivot)
+            s2=pivot - (h - low),
+            s3=low - 2 * (h - pivot)
         )
 
     def check_pivot_condition(self, ticker: str) -> Tuple[str, dict]:

@@ -1,11 +1,8 @@
 """Tests for orderbook guard integration in signal_ops."""
 
 import types
-from unittest.mock import MagicMock
-import pytest
 
 from upbit_autotrader.controllers.trading_parts.signal_ops import _check_buy_condition
-from upbit_autotrader.core.config import Config
 
 
 def test_check_buy_condition_blocked_by_orderbook_spread_guard():

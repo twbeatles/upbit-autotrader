@@ -1,4 +1,4 @@
-﻿from upbit_autotrader.strategies.engine import StrategyEngine, StrategyConfig
+﻿from upbit_autotrader.strategies.engine import StrategyConfig, StrategyEngine
 
 
 class _DummySpin:

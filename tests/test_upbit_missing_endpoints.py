@@ -1,11 +1,11 @@
 """Tests for newly added Upbit endpoints (ticks, transfers read-only, order/test)."""
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+import json
+from unittest.mock import patch
 
 from upbit_autotrader.services.upbit_client import UpbitRestClient
 from upbit_autotrader.services.upbit_websocket import UpbitWebSocketClient
-import json
 
 
 def _client():

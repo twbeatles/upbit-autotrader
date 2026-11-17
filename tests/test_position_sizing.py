@@ -1,4 +1,7 @@
-from upbit_autotrader.risk.position_sizing import PositionSizingInput, compute_position_size
+from upbit_autotrader.risk.position_sizing import (
+    PositionSizingInput,
+    compute_position_size,
+)
 
 
 def test_legacy_position_sizing_uses_base_ratio_when_disabled():

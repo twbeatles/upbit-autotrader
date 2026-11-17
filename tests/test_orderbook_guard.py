@@ -1,6 +1,5 @@
 """Tests for orderbook spread and depth guard."""
 
-import pytest
 from upbit_autotrader.execution.orderbook_guard import analyze_orderbook_depth
 
 

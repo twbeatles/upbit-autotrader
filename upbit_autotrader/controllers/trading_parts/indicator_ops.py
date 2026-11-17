@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from upbit_autotrader.controllers.trading_parts.indicator_parts import cache_ops, compute_ops, snapshot_ops
+from upbit_autotrader.controllers.trading_parts.indicator_parts import (
+    cache_ops,
+    compute_ops,
+    snapshot_ops,
+)
 
 # Runtime bindings injected by trading_controller facade
 Config = cast(Any, None)

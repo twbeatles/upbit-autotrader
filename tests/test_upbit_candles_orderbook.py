@@ -1,8 +1,8 @@
 """Tests for Upbit native candles, orderbook and instruments APIs."""
 
 from unittest.mock import MagicMock, patch
+
 import pandas as pd
-import pytest
 
 from upbit_autotrader.services.upbit_client import UpbitRestClient
 

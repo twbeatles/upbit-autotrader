@@ -1,5 +1,5 @@
-﻿from upbit_autotrader.services.order_service import UpbitOrderService
-from upbit_autotrader.controllers.trading_controller import TraderTradingController
+﻿from upbit_autotrader.controllers.trading_controller import TraderTradingController
+from upbit_autotrader.services.order_service import UpbitOrderService
 
 
 class _Check:

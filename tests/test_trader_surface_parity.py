@@ -3,7 +3,6 @@ import importlib
 import sys
 from unittest.mock import patch
 
-
 REQUIRED_METHODS = [
     "init_ui",
     "create_dashboard",

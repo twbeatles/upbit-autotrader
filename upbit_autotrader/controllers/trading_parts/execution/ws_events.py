@@ -1,16 +1,5 @@
 from __future__ import annotations
 
-import datetime
-
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QTableWidgetItem
-
-from upbit_autotrader.core.config import Config
-from upbit_autotrader.execution.execution_model import estimate_realized_slippage_bps, plan_execution
-from upbit_autotrader.risk.position_sizing import PositionSizingInput, compute_position_size
-from upbit_autotrader.strategies.meta_signal import StrategyPerformanceTracker
-from upbit_autotrader.controllers.trading_parts.order_api.chance import _extract_chance_fee_bps
-
 try:
     from upbit_autotrader.notifications.notifiers import EventType
 except ImportError:

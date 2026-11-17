@@ -2,16 +2,14 @@
 
 import types
 from unittest.mock import MagicMock, patch
-import pytest
 
-from upbit_autotrader.controllers.trading_parts.order_api_ops import (
-    _extract_chance_fee_bps,
-    _extract_chance_all_fees_bps,
-    _place_buy_order,
-    _place_sell_order,
-)
 from upbit_autotrader.controllers.trading_parts.lifecycle_ops import (
     _recover_exchange_open_orders,
+)
+from upbit_autotrader.controllers.trading_parts.order_api_ops import (
+    _extract_chance_all_fees_bps,
+    _extract_chance_fee_bps,
+    _place_buy_order,
 )
 from upbit_autotrader.services.order_service import UpbitOrderService
 

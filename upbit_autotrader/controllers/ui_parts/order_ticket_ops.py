@@ -24,7 +24,6 @@ from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui import design_tokens as tokens
 from upbit_autotrader.ui.components.status_badge import set_status_badge
 
-
 PRESET_PCTS = (10, 25, 50, 100)
 
 

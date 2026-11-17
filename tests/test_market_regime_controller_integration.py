@@ -1,7 +1,6 @@
 import json
 import types
 from pathlib import Path
-from typing import Any
 
 from upbit_autotrader.controllers.history_controller import TraderHistoryController
 from upbit_autotrader.controllers.settings_field_specs import (

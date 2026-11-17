@@ -1,6 +1,5 @@
 from typing import Any, cast
 
-
 Config = cast(Any, None)
 QDialog = cast(Any, None)
 PresetManagerDialog = cast(Any, None)

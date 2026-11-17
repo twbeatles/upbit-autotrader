@@ -5,9 +5,9 @@ and the main-window shell (tabs keep every legacy page, inline QSS and
 emoji icons are gone, the holdings table owns an empty state).
 """
 
-import pytest
 import os
 
+import pytest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from upbit_autotrader.controllers import ui_parts as _ui_parts

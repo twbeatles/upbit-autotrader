@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import datetime as _dt
-import json
 import re
-import time
-from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 import requests
 
@@ -19,10 +16,7 @@ try:
 except ImportError:  # pragma: no cover - handled in callers/tests
     pyupbit = pyupbit_fallback
 
-from upbit_autotrader.market_regime.engine import MarketRegimeSnapshot
-from upbit_autotrader.services.rate_limit import RateLimitState, is_rate_limit_error
 from .base import ProviderResult, _parse_paren_number
-
 
 
 class _FarsideTableParser(HTMLParser):

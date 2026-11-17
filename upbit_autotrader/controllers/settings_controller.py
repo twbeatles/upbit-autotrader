@@ -17,9 +17,10 @@ def _get_winreg():
 
 from PySide6.QtWidgets import QMessageBox
 
-from upbit_autotrader.core.config import Config
 from upbit_autotrader.controllers._type_support import ControllerTypeBase
 from upbit_autotrader.controllers.settings_field_specs import apply_settings_to_widgets, collect_settings_from_specs
+from upbit_autotrader.core.config import Config
+
 try:
     from upbit_autotrader.notifications.notifiers import EventType, UpbitNotificationManager
 except ImportError:

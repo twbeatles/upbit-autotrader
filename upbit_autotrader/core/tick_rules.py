@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING, ROUND_HALF_UP
-
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 # Upbit KRW Market Tick Size Table
 # (Lower bound inclusive, tick size)

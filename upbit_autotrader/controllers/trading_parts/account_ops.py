@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any, cast
-
 from PySide6.QtWidgets import QTableWidgetItem
 
 from upbit_autotrader.core.config import Config

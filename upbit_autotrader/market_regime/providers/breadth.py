@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import datetime as _dt
-import json
-import re
 import time
-from dataclasses import dataclass, field
-from html.parser import HTMLParser
-from typing import Any, Dict, Optional
+from typing import Any
 
 import requests
 
@@ -29,10 +24,9 @@ def _resolve_pyupbit():
         return pyupbit
 
 
-from upbit_autotrader.market_regime.engine import MarketRegimeSnapshot
 from upbit_autotrader.services.rate_limit import RateLimitState, is_rate_limit_error
-from .base import ProviderResult, _clamp, _safe_float
 
+from .base import ProviderResult, _clamp, _safe_float
 
 
 class UpbitMarketBreadthProvider:

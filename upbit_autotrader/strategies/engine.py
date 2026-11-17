@@ -1,9 +1,12 @@
 ﻿"""Strategy engine for single/ensemble decisioning."""
 
 from dataclasses import dataclass, field
-from typing import Dict, Any, List, Tuple
+from typing import Any, Dict, List, Tuple
 
-from upbit_autotrader.strategies.catalog import get_default_active_strategies, get_default_weights
+from upbit_autotrader.strategies.catalog import (
+    get_default_active_strategies,
+    get_default_weights,
+)
 
 
 @dataclass

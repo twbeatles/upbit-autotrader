@@ -1,13 +1,13 @@
 ﻿import time
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import mock_open, patch
 
 import pandas as pd
 
+from upbit_autotrader.controllers.history_controller import TraderHistoryController
+from upbit_autotrader.controllers.trading_controller import TraderTradingController
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.runtime.price_thread import PriceUpdateThread
 from upbit_autotrader.strategies.legacy_strategy import UpbitStrategyManager
-from upbit_autotrader.controllers.history_controller import TraderHistoryController
-from upbit_autotrader.controllers.trading_controller import TraderTradingController
 
 
 class _DummyLogger:

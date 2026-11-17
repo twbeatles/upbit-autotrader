@@ -1,11 +1,11 @@
-﻿from unittest.mock import patch
+﻿from typing import cast
+from unittest.mock import patch
 
 from PySide6.QtWidgets import QMessageBox
-from typing import cast
 
-from upbit_autotrader.services.order_service import UpbitOrderService
 from upbit_autotrader.controllers.batch_controller import TraderBatchController
 from upbit_autotrader.controllers.trading_controller import TraderTradingController
+from upbit_autotrader.services.order_service import UpbitOrderService
 
 
 class _DummyLabel:

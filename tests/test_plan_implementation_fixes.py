@@ -1,12 +1,10 @@
 import datetime
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QMessageBox
-
-from upbit_autotrader.core.config import Config
 from upbit_autotrader.controllers.batch_controller import TraderBatchController
 from upbit_autotrader.controllers.settings_controller import TraderSettingsController
 from upbit_autotrader.controllers.trading_controller import TraderTradingController
+from upbit_autotrader.core.config import Config
 from upbit_autotrader.services.order_service import UpbitOrderService
 
 

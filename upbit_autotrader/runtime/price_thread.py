@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Optional, cast
 
 from PySide6.QtCore import QThread, Signal
 
@@ -16,6 +16,7 @@ except ImportError:
 
 
 import time
+
 from upbit_autotrader.services.upbit_websocket import UpbitWebSocketClient
 
 
@@ -102,7 +103,7 @@ class PriceUpdateThread(QThread):
                 try:
                     ticker_arg = coins if len(coins) > 1 else coins[0]
                     prices = None
-                    if upbit_inst is not None and hasattr(upbit_inst, "get_current_price") and callable(getattr(upbit_inst, "get_current_price")):
+                    if upbit_inst is not None and hasattr(upbit_inst, "get_current_price") and callable(getattr(upbit_inst, "get_current_price")):  # noqa: B009 -- pyupbit/fallback compat probe; guarded direct call below
                         try:
                             prices = upbit_inst.get_current_price(ticker_arg)
                         except Exception:

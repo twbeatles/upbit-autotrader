@@ -1,6 +1,5 @@
 """Tests for Upbit tick size rules and price snapping."""
 
-import pytest
 from upbit_autotrader.core.tick_rules import get_tick_size, snap_to_tick_size
 
 

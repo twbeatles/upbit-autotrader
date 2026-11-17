@@ -157,7 +157,7 @@ def calculate_volume_avg(self, ticker: str, period: int = 20) -> Tuple[Optional[
         avg_volume = df['volume'].iloc[:-1].mean()
         
         return current_volume, avg_volume
-    except Exception as e:
+    except Exception:
         return None, None
 
 

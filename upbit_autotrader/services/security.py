@@ -6,7 +6,6 @@ import base64
 import ctypes
 from ctypes import wintypes
 
-
 CRYPTPROTECT_UI_FORBIDDEN = 0x01
 
 

@@ -2,11 +2,11 @@
 
 from PySide6.QtWidgets import QMessageBox
 
-from upbit_autotrader.core.config import Config
-from upbit_autotrader.services.order_service import UpbitOrderService
 from upbit_autotrader.controllers.batch_controller import TraderBatchController
 from upbit_autotrader.controllers.settings_controller import TraderSettingsController
 from upbit_autotrader.controllers.trading_controller import TraderTradingController
+from upbit_autotrader.core.config import Config
+from upbit_autotrader.services.order_service import UpbitOrderService
 
 
 class _DummyLogger:
@@ -446,7 +446,9 @@ def test_execute_buy_uses_paper_route_without_live_api_calls():
             self.upbit = _FakeLiveApi()
             self.order_service = UpbitOrderService()
             self.pending_orders = self.order_service.pending_orders
-            from upbit_autotrader.services.paper_order_service import UpbitPaperOrderService
+            from upbit_autotrader.services.paper_order_service import (
+                UpbitPaperOrderService,
+            )
 
             self.paper_order_service = UpbitPaperOrderService(fee_rate=0.0005, slippage_bps=0)
             self.paper_order_service.seed_balance(100000.0)

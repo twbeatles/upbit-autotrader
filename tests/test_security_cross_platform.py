@@ -1,10 +1,10 @@
 """Tests for cross-platform security DPAPI fallback and exception safety."""
 
-import ctypes
 from unittest.mock import patch
+
 import pytest
 
-from upbit_autotrader.services.security import encrypt_dpapi, decrypt_dpapi, DPAPIError
+from upbit_autotrader.services.security import DPAPIError, decrypt_dpapi, encrypt_dpapi
 
 
 def test_security_dpapi_error_on_non_windows():

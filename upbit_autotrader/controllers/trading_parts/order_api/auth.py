@@ -1,17 +1,11 @@
 from __future__ import annotations
 
-import random
-import time
-from typing import Any, cast
-
 from PySide6.QtWidgets import QMessageBox
 
-import uuid
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
-from upbit_autotrader.services.rate_limit import is_rate_limit_error
-from upbit_autotrader.ui.components.status_badge import set_status_badge
 from upbit_autotrader.services.upbit_client import UpbitRestClient
+from upbit_autotrader.ui.components.status_badge import set_status_badge
 
 try:
     import pyupbit

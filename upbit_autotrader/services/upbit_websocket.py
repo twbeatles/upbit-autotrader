@@ -8,7 +8,6 @@ import datetime
 import json
 import logging
 import threading
-import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
@@ -134,7 +133,7 @@ class UpbitWebSocketClient:
         ws = self._ws
         if ws is not None:
             try:
-                setattr(ws, "keep_running", False)
+                setattr(ws, "keep_running", False)  # noqa: B010 -- websocket object carries dynamic attrs
                 ws.close()
             except Exception:
                 pass

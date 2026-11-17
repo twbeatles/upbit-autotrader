@@ -25,7 +25,8 @@ from upbit_autotrader.ui.qt_compat import fluent_window_base as _resolve_fluent_
 _FluentBase = _resolve_fluent_base() or QMainWindow
 FLUENT_AVAILABLE = _FluentBase is not QMainWindow
 
-from upbit_autotrader.app import bootstrap_ops as _bootstrap_ops, runtime_ops as _runtime_ops
+from upbit_autotrader.app import bootstrap_ops as _bootstrap_ops
+from upbit_autotrader.app import runtime_ops as _runtime_ops
 from upbit_autotrader.controllers.batch_controller import TraderBatchController
 from upbit_autotrader.controllers.history_controller import TraderHistoryController
 from upbit_autotrader.controllers.settings_controller import TraderSettingsController

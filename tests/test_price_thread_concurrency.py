@@ -1,8 +1,5 @@
 """Tests for PriceUpdateThread signals and concurrency safety."""
 
-import json
-from unittest.mock import MagicMock
-import pytest
 
 from upbit_autotrader.runtime.price_thread import PriceUpdateThread
 

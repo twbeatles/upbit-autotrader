@@ -1,9 +1,9 @@
 ﻿from unittest.mock import patch
 
+from upbit_autotrader.controllers.trading_controller import TraderTradingController
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.services.order_service import UpbitOrderService
 from upbit_autotrader.services.paper_order_service import UpbitPaperOrderService
-from upbit_autotrader.controllers.trading_controller import TraderTradingController
 
 
 class _Text:

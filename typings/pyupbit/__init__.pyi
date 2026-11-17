@@ -1,6 +1,5 @@
 from typing import Any
 
-
 class Upbit:
     def __init__(self, access: str, secret: str) -> None: ...
     def get_balance(self, currency: str = "KRW") -> Any: ...

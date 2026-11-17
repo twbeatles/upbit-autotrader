@@ -5,12 +5,7 @@ Upbit Advanced Indicators v1.0
 Williams %R, CCI, OBV, Ichimoku Cloud, Pivot Points, Parabolic SAR
 """
 
-import pyupbit
-import pandas as pd
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional, Tuple, List, Dict
-from datetime import datetime
 
 
 @dataclass

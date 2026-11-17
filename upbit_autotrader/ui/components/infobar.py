@@ -126,7 +126,17 @@ def notify_or_fallback(host: Any, kind: str, title: str, message: str = "",
 
 
 # re-export for drop-in familiarity with qfluentwidgets-style call sites
-success = lambda host, title, message="": notify(host, title, message, "success")
-info = lambda host, title, message="": notify(host, title, message, "info")
-warning = lambda host, title, message="": notify(host, title, message, "warning")
-error = lambda host, title, message="": notify(host, title, message, "error")
+def success(host, title, message=""):
+    return notify(host, title, message, "success")
+
+
+def info(host, title, message=""):
+    return notify(host, title, message, "info")
+
+
+def warning(host, title, message=""):
+    return notify(host, title, message, "warning")
+
+
+def error(host, title, message=""):
+    return notify(host, title, message, "error")

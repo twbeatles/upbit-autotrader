@@ -1,8 +1,7 @@
 """Position sizing engine with risk-budget and optional Kelly adjustment."""
 
 from dataclasses import dataclass, field
-from typing import Dict, Any
-
+from typing import Any, Dict
 
 _DRAWDOWN_MULTIPLIER = {
     "normal": 1.0,

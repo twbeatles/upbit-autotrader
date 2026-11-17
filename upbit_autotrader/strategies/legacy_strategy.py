@@ -6,21 +6,27 @@ v3.0 (구조 리팩토링 + 고급 기능)
 """
 
 import datetime
-import time
 import logging
-from typing import Tuple, Optional, Dict, Any, List, cast
+import time
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
 
 try:
-    import pyupbit
     import pandas as pd
+    import pyupbit
 except ImportError:
     pyupbit = pyupbit_fallback
     pd = cast(Any, None)
 
 from upbit_autotrader.core.config import Config
-from upbit_autotrader.strategies.legacy_parts import controls_ops as _legacy_controls, context_ops as _legacy_context, entry_ops as _legacy_entry, indicators as _legacy_indicators, settings_accessors as _legacy_accessors
+from upbit_autotrader.strategies.legacy_parts import context_ops as _legacy_context
+from upbit_autotrader.strategies.legacy_parts import controls_ops as _legacy_controls
+from upbit_autotrader.strategies.legacy_parts import entry_ops as _legacy_entry
+from upbit_autotrader.strategies.legacy_parts import indicators as _legacy_indicators
+from upbit_autotrader.strategies.legacy_parts import (
+    settings_accessors as _legacy_accessors,
+)
 
 
 class UpbitStrategyManager:

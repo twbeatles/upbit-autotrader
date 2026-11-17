@@ -1,4 +1,14 @@
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QWidget,
+)
 
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui import design_tokens as tokens
@@ -111,7 +121,9 @@ def create_strategy_tab(self):
 
     ticket = None
     try:
-        from upbit_autotrader.controllers.ui_parts import order_ticket_ops as _ticket_ops
+        from upbit_autotrader.controllers.ui_parts import (
+            order_ticket_ops as _ticket_ops,
+        )
         ticket = _ticket_ops.build_order_ticket(self)
     except Exception:
         ticket = None

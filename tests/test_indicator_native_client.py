@@ -1,12 +1,14 @@
 """Tests for indicator_ops using native UpbitRestClient."""
 
-import pandas as pd
 import types
 from unittest.mock import MagicMock
-import pytest
 
-from upbit_autotrader.controllers.trading_parts.indicator_parts.compute_ops import _fetch_ohlcv, calculate_target_price
-from upbit_autotrader.core.config import Config
+import pandas as pd
+
+from upbit_autotrader.controllers.trading_parts.indicator_parts.compute_ops import (
+    _fetch_ohlcv,
+    calculate_target_price,
+)
 
 
 def test_fetch_ohlcv_uses_native_client_first():

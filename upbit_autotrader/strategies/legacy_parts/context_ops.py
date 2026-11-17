@@ -62,7 +62,7 @@ def _get_trend(self, ticker: str, interval: str, period: int = 5) -> str:
             trend = 'SIDEWAYS'
         self._trend_cache[cache_key] = {"ts": now_ts, "trend": trend}
         return trend
-    except:
+    except Exception:
         return 'SIDEWAYS'
 
 

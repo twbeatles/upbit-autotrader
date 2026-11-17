@@ -2,16 +2,15 @@ from __future__ import annotations
 
 import json
 from unittest.mock import MagicMock, patch
+
 import pytest
 
+from upbit_autotrader.controllers.trading_controller import TraderTradingController
+from upbit_autotrader.controllers.trading_parts import account_ops
 from upbit_autotrader.core.config import Config
-from upbit_autotrader.services.rate_limit import RateLimitState, parse_remaining_req
+from upbit_autotrader.services.rate_limit import RateLimitState
 from upbit_autotrader.services.upbit_client import UpbitRestClient
 from upbit_autotrader.services.upbit_websocket import UpbitWebSocketClient
-from upbit_autotrader.runtime.price_thread import PriceUpdateThread
-from upbit_autotrader.controllers.trading_controller import TraderTradingController
-from upbit_autotrader.controllers.trading_parts import account_ops, order_api_ops
-
 
 # =============================================================================
 # 1. Rate Limit & Deprecated 'min' Field Tests (2026-08-21 Update)

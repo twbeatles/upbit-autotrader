@@ -1,5 +1,5 @@
-﻿from upbit_autotrader.strategies.engine import StrategyConfig
-from upbit_autotrader.controllers.trading_controller import TraderTradingController
+﻿from upbit_autotrader.controllers.trading_controller import TraderTradingController
+from upbit_autotrader.strategies.engine import StrategyConfig
 
 
 class _Combo:

@@ -355,7 +355,6 @@ def _recover_exchange_open_orders(self):
                 continue
             uuid_val = str(order.get("uuid") or "").strip()
             market = str(order.get("market") or "").strip()
-            side = "BUY" if str(order.get("side", "")).lower() == "bid" else "SELL"
             if not uuid_val or not market:
                 continue
 

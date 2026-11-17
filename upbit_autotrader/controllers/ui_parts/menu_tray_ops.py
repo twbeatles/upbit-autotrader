@@ -1,7 +1,6 @@
 import os
 from typing import Any, cast
 
-
 Config = cast(Any, None)
 QAction = cast(Any, None)
 QMenu = cast(Any, None)

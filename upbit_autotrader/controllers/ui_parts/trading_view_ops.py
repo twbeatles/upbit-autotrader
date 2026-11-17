@@ -141,7 +141,10 @@ def build_trading_view(self) -> QWidget:
 
     header = QHBoxLayout()
     self.lbl_trading_symbol = QLabel("관심종목을 선택하세요")
-    symbol_font = self.lbl_trading_symbol.font(); symbol_font.setPointSize(tokens.FONT_SECTION_TITLE); symbol_font.setBold(True); self.lbl_trading_symbol.setFont(symbol_font)
+    symbol_font = self.lbl_trading_symbol.font()
+    symbol_font.setPointSize(tokens.FONT_SECTION_TITLE)
+    symbol_font.setBold(True)
+    self.lbl_trading_symbol.setFont(symbol_font)
     header.addWidget(self.lbl_trading_symbol)
     header.addStretch(1)
     btn_refresh = QPushButton("새로고침")
@@ -211,7 +214,9 @@ def build_trading_view(self) -> QWidget:
     layout.addWidget(panes, 1)
 
     try:
-        from upbit_autotrader.controllers.ui_parts import order_ticket_ops as _ticket_ops
+        from upbit_autotrader.controllers.ui_parts import (
+            order_ticket_ops as _ticket_ops,
+        )
         layout.addWidget(_ticket_ops.build_order_ticket(self))
     except Exception:
         pass

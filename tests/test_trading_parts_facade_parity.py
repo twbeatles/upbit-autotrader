@@ -1,6 +1,5 @@
 from upbit_autotrader.controllers.trading_controller import TraderTradingController
 
-
 REQUIRED_METHODS = [
     "login",
     "get_balance",

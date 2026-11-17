@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui.components.infobar import notify_or_fallback
 
+
 class PresetManagerDialog(QDialog):
     def __init__(self, parent=None, current_values: Dict[str, Any] | None = None):
         super().__init__(parent)

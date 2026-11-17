@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON_DIRS = ("upbit_autotrader", "legacy_wrappers", "tests")
 ROOT_TEXT_PATTERNS = ("*.md", "*.txt", "*.yaml", "*.yml", "*.json", "*.spec")

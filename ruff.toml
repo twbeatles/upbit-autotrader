@@ -1,0 +1,20 @@
+# upbit-autotrader Ruff 단계적 도입 — S1_BASE (2026-11-16)
+# legacy_wrappers 2곳은 sys.modules 별칭 shim이라 import 자체가 계약 (F401 제외).
+line-length = 88
+preview = false
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+fixable = []
+
+[lint.per-file-ignores]
+"legacy_wrappers/services/upbit_client.py" = ["F401"]
+"legacy_wrappers/services/upbit_websocket.py" = ["F401"]
+"upbit_autotrader/app/trader.py" = ["E402"]
+"upbit_autotrader/controllers/trading_parts/order_api/chance.py" = ["E402"]
+"upbit_autotrader/market_regime/providers/breadth.py" = ["E402"]
+"upbit_autotrader/market_regime/providers/btc_trend.py" = ["E402"]
+"upbit_autotrader/services/upbit/client.py" = ["E402"]
+"upbit_autotrader/services/upbit/orders.py" = ["E402"]
+# settings_controller: E402=순환회피 순서 의존 / I001=isort 전개가 240줄 가드 깨뜨림; 정렬된 한줄형 유지
+"upbit_autotrader/controllers/settings_controller.py" = ["E402", "I001"]

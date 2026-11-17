@@ -7,8 +7,8 @@ from typing import Any, cast
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QHeaderView,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -21,10 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from upbit_autotrader.core.config import Config
-from upbit_autotrader.ui.components.infobar import notify_or_fallback as _notify_or_fallback
-from upbit_autotrader.ui.file_opener import open_local_path
 from upbit_autotrader.controllers._type_support import ControllerTypeBase
+from upbit_autotrader.core.config import Config
+from upbit_autotrader.ui.components.infobar import (
+    notify_or_fallback as _notify_or_fallback,
+)
+from upbit_autotrader.ui.file_opener import open_local_path
 
 try:
     from upbit_autotrader.analytics.trading_analytics import UpbitTradingAnalytics
@@ -34,7 +36,11 @@ except ImportError:
     ANALYTICS_AVAILABLE = False
 
 try:
-    from upbit_autotrader.backtesting.backtester import UpbitBacktestEngine, volatility_breakout_strategy, get_strategy_registry
+    from upbit_autotrader.backtesting.backtester import (
+        UpbitBacktestEngine,
+        get_strategy_registry,
+        volatility_breakout_strategy,
+    )
     BACKTESTER_AVAILABLE = True
 except ImportError:
     UpbitBacktestEngine = cast(Any, None)

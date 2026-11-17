@@ -2,12 +2,12 @@
 
 import json
 import types
-from unittest.mock import MagicMock
-import pytest
 
-from upbit_autotrader.services.upbit_websocket import UpbitWebSocketClient
-from upbit_autotrader.controllers.trading_parts.execution_flow_ops import _handle_ws_order_event
+from upbit_autotrader.controllers.trading_parts.execution_flow_ops import (
+    _handle_ws_order_event,
+)
 from upbit_autotrader.services.order_service import UpbitOrderService
+from upbit_autotrader.services.upbit_websocket import UpbitWebSocketClient
 
 
 def test_websocket_subscribe_payload_public():

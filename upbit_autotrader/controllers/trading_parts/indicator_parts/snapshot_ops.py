@@ -4,7 +4,6 @@ from typing import Any, cast
 
 from . import cache_ops, compute_ops
 
-
 Config = cast(Any, None)
 pd = cast(Any, None)
 pyupbit = cast(Any, None)

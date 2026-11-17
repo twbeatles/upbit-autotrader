@@ -2,7 +2,7 @@
 Holdings service for account-wide KRW market positions.
 """
 
-from typing import List, Dict, Any, cast
+from typing import Any, Dict, List, cast
 
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
 
@@ -53,7 +53,7 @@ def get_account_holdings(
         try:
             ticker_arg = tickers if len(tickers) > 1 else tickers[0]
             prices = None
-            if hasattr(upbit, "get_current_price") and callable(getattr(upbit, "get_current_price")):
+            if hasattr(upbit, "get_current_price") and callable(getattr(upbit, "get_current_price")):  # noqa: B009 -- pyupbit/fallback compat probe; guarded direct call below
                 try:
                     prices = upbit.get_current_price(ticker_arg)
                 except Exception:

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from upbit_autotrader.ui.components.infobar import notify_or_fallback as _notify_or_fallback
+
+from upbit_autotrader.ui.components.infobar import (
+    notify_or_fallback as _notify_or_fallback,
+)
 
 # Runtime bindings injected by batch_controller facade
 QDialog = cast(Any, None)

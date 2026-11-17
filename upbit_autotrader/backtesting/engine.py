@@ -5,15 +5,13 @@ Upbit Backtester v1.0
 변동성 돌파 전략 등 다양한 전략의 과거 성과 분석
 """
 
-import pyupbit
-import pandas as pd
-import numpy as np
-from dataclasses import dataclass, field
-from typing import List, Dict, Callable, Optional, Any
-from datetime import datetime, timedelta
-import json
-from upbit_autotrader.backtesting.models import BacktestResult, Trade
+from typing import Callable, Dict, List, Optional, cast
 
+import numpy as np
+import pandas as pd
+import pyupbit
+
+from upbit_autotrader.backtesting.models import BacktestResult, Trade
 
 
 class UpbitBacktestEngine:
@@ -172,13 +170,16 @@ class UpbitBacktestEngine:
         sortino_ratio = 0
         if len(self.equity_curve) > 1:
             returns = pd.Series(self.equity_curve).pct_change().dropna()
-            if len(returns) > 0 and returns.std() > 0:
-                sharpe_ratio = (returns.mean() / returns.std()) * np.sqrt(252)
-            
+            # 런타임 스칼라(np.float64): pandas 스텁의 Series 오인 해소용 cast, 값·동작 동일
+            returns_std = cast(float, returns.std())
+            if len(returns) > 0 and returns_std > 0:
+                sharpe_ratio = (returns.mean() / returns_std) * np.sqrt(252)
+
             # 소르티노 비율
             downside = returns[returns < 0]
-            if len(downside) > 0 and downside.std() > 0:
-                sortino_ratio = (returns.mean() / downside.std()) * np.sqrt(252)
+            downside_std = cast(float, downside.std())
+            if len(downside) > 0 and downside_std > 0:
+                sortino_ratio = (returns.mean() / downside_std) * np.sqrt(252)
         
         return BacktestResult(
             start_date=start_date,

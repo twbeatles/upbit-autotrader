@@ -1,7 +1,20 @@
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QGroupBox, QLabel, QLineEdit, QDoubleSpinBox, QSpinBox
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QGroupBox,
+    QLabel,
+    QLineEdit,
+    QSpinBox,
+)
 
 from upbit_autotrader.core.config import Config
-from upbit_autotrader.strategies.catalog import STRATEGY_CATALOG, get_default_active_strategies, get_default_weights
+from upbit_autotrader.strategies.catalog import (
+    STRATEGY_CATALOG,
+    get_default_active_strategies,
+    get_default_weights,
+)
 
 
 def build_strategy_engine_group(self):

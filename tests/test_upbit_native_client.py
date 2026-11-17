@@ -1,10 +1,8 @@
 """Tests for UpbitRestClient native REST client."""
 
 from unittest.mock import MagicMock, patch
-import pytest
 
 from upbit_autotrader.services.upbit_client import UpbitRestClient
-from upbit_autotrader.services.rate_limit import RateLimitState
 
 
 def test_jwt_token_generation():

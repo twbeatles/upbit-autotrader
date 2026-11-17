@@ -2,34 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
-import json
-import os
-import re
-from typing import Any, Dict, Iterable, List
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDialog,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QTabWidget,
-    QTextEdit,
-    QVBoxLayout,
-)
-
-from upbit_autotrader.core.config import Config
-
-
 _LEGACY_DARK_STYLESHEET = """
 QWidget {
     background-color: #0f172a;

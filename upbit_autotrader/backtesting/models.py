@@ -5,14 +5,9 @@ Upbit Backtester v1.0
 변동성 돌파 전략 등 다양한 전략의 과거 성과 분석
 """
 
-import pyupbit
-import pandas as pd
-import numpy as np
 from dataclasses import dataclass, field
-from typing import List, Dict, Callable, Optional, Any
-from datetime import datetime, timedelta
-import json
-
+from datetime import datetime
+from typing import List, Optional
 
 
 @dataclass

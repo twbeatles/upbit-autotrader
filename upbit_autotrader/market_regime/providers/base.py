@@ -2,15 +2,8 @@
 
 from __future__ import annotations
 
-import datetime as _dt
-import json
-import re
-import time
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
 from typing import Any, Dict, Optional
-
-import requests
 
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
 
@@ -19,8 +12,6 @@ try:
 except ImportError:  # pragma: no cover - handled in callers/tests
     pyupbit = pyupbit_fallback
 
-from upbit_autotrader.market_regime.engine import MarketRegimeSnapshot
-from upbit_autotrader.services.rate_limit import RateLimitState, is_rate_limit_error
 
 
 

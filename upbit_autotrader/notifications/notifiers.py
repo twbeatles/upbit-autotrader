@@ -5,17 +5,16 @@ Upbit Notifiers v1.0
 Discord 웹훅, Email (SMTP), 텔레그램
 """
 
-import json
-import threading
+import logging
 import queue
 import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+import threading
 from dataclasses import dataclass, field
-from typing import Any, Optional, List, Dict
 from datetime import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 from enum import Enum
-import logging
+from typing import Any, Dict, List, Optional
 
 try:
     import requests

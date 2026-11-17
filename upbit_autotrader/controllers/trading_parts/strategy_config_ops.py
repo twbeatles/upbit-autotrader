@@ -4,7 +4,10 @@ from typing import Any, cast
 
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.execution.execution_model import ExecutionConfig
-from upbit_autotrader.strategies.catalog import get_default_active_strategies, get_default_weights
+from upbit_autotrader.strategies.catalog import (
+    get_default_active_strategies,
+    get_default_weights,
+)
 from upbit_autotrader.strategies.engine import StrategyConfig
 from upbit_autotrader.strategies.meta_signal import StrategyPerformanceTracker
 

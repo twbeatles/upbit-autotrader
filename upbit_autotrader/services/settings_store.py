@@ -4,10 +4,9 @@ Settings store with schema migration and DPAPI credential handling.
 
 import json
 import os
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
-from upbit_autotrader.services.security import encrypt_dpapi, decrypt_dpapi, DPAPIError
-
+from upbit_autotrader.services.security import DPAPIError, decrypt_dpapi, encrypt_dpapi
 
 SETTINGS_VERSION = 2
 

@@ -1,7 +1,6 @@
 ﻿"""Strategy catalog metadata for Upbit Pro Algo-Trader."""
 
-from typing import Dict, Any
-
+from typing import Any, Dict
 
 STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "volatility_breakout": {

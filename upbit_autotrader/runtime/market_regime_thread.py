@@ -7,7 +7,10 @@ import threading
 
 from PySide6.QtCore import QThread, Signal
 
-from upbit_autotrader.market_regime import build_market_regime_output, build_market_regime_snapshot
+from upbit_autotrader.market_regime import (
+    build_market_regime_output,
+    build_market_regime_snapshot,
+)
 
 
 class MarketRegimeThread(QThread):

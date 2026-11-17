@@ -13,7 +13,9 @@ from upbit_autotrader.controllers.ui_parts.advanced_tab import (
     sizing_group,
     strategy_engine_group,
 )
-from upbit_autotrader.controllers.ui_parts.ops_tab import build_ops_tab
+from upbit_autotrader.controllers.ui_parts.ops_tab import (
+    build_ops_tab as build_ops_tab,  # facade: ui_controller + tests consume via this namespace
+)
 
 
 def build_advanced_tab(self):

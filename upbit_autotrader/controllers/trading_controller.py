@@ -2,28 +2,53 @@ import datetime
 import time
 from typing import Any, cast
 
-from PySide6.QtCore import QTimer
+# explicit re-export: tests patch trading_controller.QTimer (patch target)
+from PySide6.QtCore import QTimer as QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox, QTableWidgetItem
 
 from upbit_autotrader.controllers._type_support import ControllerTypeBase
 from upbit_autotrader.controllers.trading_parts import (
     account_ops as _account_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     execution_flow_ops as _execution_flow_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     indicator_ops as _indicator_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     lifecycle_ops as _lifecycle_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     manual_review_ops as _manual_review_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     market_regime_ops as _market_regime_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     order_api_ops as _order_api_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     risk_ops as _risk_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     session_ops as _session_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     signal_ops as _signal_ops,
+)
+from upbit_autotrader.controllers.trading_parts import (
     strategy_config_ops as _strategy_config_ops,
 )
 from upbit_autotrader.controllers.ui_parts import row_action_ops as _row_action_ops
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.market_regime import build_neutral_market_regime_output
-from upbit_autotrader.risk.portfolio_risk import RiskLimitConfig, build_portfolio_risk_snapshot, evaluate_risk_limits
+from upbit_autotrader.risk.portfolio_risk import (
+    RiskLimitConfig,
+    build_portfolio_risk_snapshot,
+    evaluate_risk_limits,
+)
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
 
 try:

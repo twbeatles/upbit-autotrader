@@ -4,22 +4,44 @@ from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QSystemTrayIcon
 from upbit_autotrader.controllers._type_support import ControllerTypeBase
 from upbit_autotrader.controllers.ui_parts import (
     dashboard_ops as _dashboard_ops,
+)
+from upbit_autotrader.controllers.ui_parts import (
     layout_ops as _layout_ops,
+)
+from upbit_autotrader.controllers.ui_parts import (
     menu_tray_ops as _menu_tray_ops,
-    preset_ops as _preset_ops,
-    strategy_tab_ops as _strategy_tab_ops,
+)
+from upbit_autotrader.controllers.ui_parts import (
     order_ticket_ops as _order_ticket_ops,
+)
+from upbit_autotrader.controllers.ui_parts import (
+    preset_ops as _preset_ops,
+)
+from upbit_autotrader.controllers.ui_parts import (
+    strategy_tab_ops as _strategy_tab_ops,
+)
+from upbit_autotrader.controllers.ui_parts import (
     trading_view_ops as _trading_view_ops,
 )
 from upbit_autotrader.controllers.ui_sections import build_advanced_tab, build_ops_tab
 from upbit_autotrader.core.config import Config
-from upbit_autotrader.ui.dialog_fallbacks import HelpDialog, PresetManagerDialog, SettingsDialog
+from upbit_autotrader.ui.dialog_fallbacks import (
+    HelpDialog,
+    PresetManagerDialog,
+    SettingsDialog,
+)
 
 try:
     from upbit_autotrader.ui.dialogs import (
         DARK_STYLESHEET,
+    )
+    from upbit_autotrader.ui.dialogs import (
         HelpDialog as HelpDialogV3,
+    )
+    from upbit_autotrader.ui.dialogs import (
         PresetManagerDialog as PresetManagerDialogV3,
+    )
+    from upbit_autotrader.ui.dialogs import (
         SettingsDialog as SettingsDialogV3,
     )
 except ImportError:
@@ -35,7 +57,10 @@ except ImportError:
     ANALYTICS_AVAILABLE = False
 
 try:
-    from upbit_autotrader.backtesting.backtester import UpbitBacktestEngine, volatility_breakout_strategy  # noqa: F401
+    from upbit_autotrader.backtesting.backtester import (  # noqa: F401
+        UpbitBacktestEngine,
+        volatility_breakout_strategy,
+    )
     BACKTESTER_AVAILABLE = True
 except ImportError:
     BACKTESTER_AVAILABLE = False

@@ -1,7 +1,7 @@
 ﻿"""Paper trading execution service for simulated fills."""
 
 import datetime
-from typing import Dict, Any, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 class UpbitPaperOrderService:

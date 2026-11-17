@@ -7,17 +7,12 @@ from __future__ import annotations
 
 import datetime
 import hashlib
-import json
 import logging
 import urllib.parse
 import uuid
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional
 
 import jwt
-import requests
-
-from upbit_autotrader.core.config import Config
-from upbit_autotrader.services.rate_limit import RateLimitState, is_rate_limit_error
 
 logger = logging.getLogger(__name__)
 

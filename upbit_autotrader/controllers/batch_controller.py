@@ -2,11 +2,14 @@ import datetime
 from typing import Any, cast
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QMessageBox, QInputDialog
+from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
 
 from upbit_autotrader.controllers._type_support import ControllerTypeBase
-from upbit_autotrader.services.holdings_service import get_account_holdings as get_account_holdings_v2
 from upbit_autotrader.controllers.batch_parts import batch_ops as _batch_ops
+from upbit_autotrader.services.holdings_service import (
+    get_account_holdings as get_account_holdings_v2,
+)
+
 try:
     import pyupbit
 except ImportError:
