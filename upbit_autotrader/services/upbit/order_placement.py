@@ -30,7 +30,13 @@ class UpbitOrderPlacementMixin:
         smp_type: Optional[str] = None,
         post_only: bool = False,
     ) -> Dict[str, Any]:
-        """POST /v1/orders - 주문 생성 (업비트 OpenAPI 2026 스펙 준수)."""
+        """POST /v1/orders - 주문 생성 (업비트 OpenAPI 2026 스펙 준수).
+
+        2026-11-09 공지부터 ``smp_type``을 생략하면 서버가 ``cancel_maker``를
+        기본 적용하므로, 기존 동작(SMP 미적용)을 유지하기 위해 미지정 시
+        ``smp_type="none"``을 명시 전송한다. ``post_only``는 ``smp_type="none"``
+        (또는 미지정)과만 함께 사용할 수 있다.
+        """
         ot = str(ord_type).lower()
         sd = str(side).lower()
         body: Dict[str, Any] = {
@@ -39,10 +45,12 @@ class UpbitOrderPlacementMixin:
             "ord_type": ot,
         }
 
-        # post_only 및 smp_type 상호 배타성 검증 (업비트 공식 규칙)
+        # post_only 및 smp_type 상호 배타성 검증 (업비트 공식 규칙).
+        # smp_type="none"은 post_only와 함께 사용할 수 있으므로 허용한다.
         tif = str(time_in_force).lower() if time_in_force else None
+        smp = str(smp_type).lower() if smp_type else None
         if post_only:
-            if smp_type:
+            if smp is not None and smp != "none":
                 raise ValueError("post_only option cannot be used together with smp_type.")
             tif = "post_only"
 
@@ -73,8 +81,8 @@ class UpbitOrderPlacementMixin:
 
         if identifier:
             body["identifier"] = str(identifier).strip()
-        if smp_type:
-            body["smp_type"] = str(smp_type)
+        # 2026-11-09 SMP 기본값 변경 대응: 미지정 시 "none"을 명시해 기존 동작 유지.
+        body["smp_type"] = smp if smp else "none"
 
         return self._request("POST", "/v1/orders", json_data=body, rate_group="order")
 
@@ -87,9 +95,22 @@ class UpbitOrderPlacementMixin:
         ord_type="limit",
         identifier=None,
         time_in_force=None,
+        smp_type=None,
+        post_only=False,
     ):
-        """POST /v1/order/test - 주문 테스트 (실제 체결 없음, 티켓 dry-run 검증용)."""
+        """POST /v1/order/test - 주문 테스트 (실제 체결 없음, 티켓 dry-run 검증용).
+
+        2026-11-09 SMP 기본값 변경이 테스트 API에도 동일 적용되므로,
+        미지정 시 ``smp_type="none"``을 명시 전송한다. 반환된 주문은
+        dry-run 전용으로 조회·취소할 수 없고 실제 주문 상태가 아니다.
+        """
         ot = str(ord_type).lower()
+        tif = str(time_in_force).lower() if time_in_force else None
+        smp = str(smp_type).lower() if smp_type else None
+        if post_only:
+            if smp is not None and smp != "none":
+                raise ValueError("post_only option cannot be used together with smp_type.")
+            tif = "post_only"
         body = {
             "market": str(market),
             "side": str(side).lower(),
@@ -101,8 +122,9 @@ class UpbitOrderPlacementMixin:
             body["price"] = str(price)
         if identifier:
             body["identifier"] = str(identifier).strip()
-        if time_in_force:
-            body["time_in_force"] = str(time_in_force).lower()
+        if tif:
+            body["time_in_force"] = tif
+        body["smp_type"] = smp if smp else "none"
         return self._request("POST", "/v1/order/test", json_data=body, rate_group="order-test")
 
     def buy_market_order(

@@ -50,11 +50,11 @@ class UpbitOrderQueryMixin:
         limit: int = 100,
         order_by: str = "asc",
     ) -> List[Dict[str, Any]]:
-        """GET /v1/orders/open - 체결 대기 주문 목록 조회."""
+        """GET /v1/orders/open - 체결 대기 주문 목록 조회 (페이지당 최대 100개)."""
         params: Dict[str, Any] = {
             "state": state,
-            "page": page,
-            "limit": limit,
+            "page": max(1, int(page)),
+            "limit": max(1, min(100, int(limit))),
             "order_by": order_by,
         }
         if market:
@@ -66,16 +66,33 @@ class UpbitOrderQueryMixin:
         self,
         market: Optional[str] = None,
         state: Optional[str] = None,
+        states: Optional[List[str]] = None,
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
         limit: int = 100,
+        order_by: str = "desc",
     ) -> List[Dict[str, Any]]:
-        """GET /v1/orders/closed - 종료 주문(체결/취소) 목록 조회 (최대 7일)."""
-        params: Dict[str, Any] = {"limit": limit}
+        """GET /v1/orders/closed - 종료 주문(체결/취소) 목록 조회.
+
+        조회 기간은 최대 7일, ``limit``은 최대 1000이다. ``state``(단건)와
+        ``states``(배열, 예 ``["done", "cancel"]``)는 동시에 지정할 수 없으며,
+        둘 다 생략하면 ``done``/``cancel`` 전체를 조회한다.
+        """
+        if state and states:
+            raise ValueError("state and states cannot be specified simultaneously.")
+        params: Dict[str, Any] = {
+            "limit": max(1, min(1000, int(limit))),
+            "order_by": order_by,
+        }
         if market:
             params["market"] = str(market)
         if state:
             params["state"] = str(state)
+        elif states:
+            cleaned = [str(s).strip() for s in states if str(s or "").strip()]
+            if not cleaned:
+                raise ValueError("states must contain at least one non-empty value.")
+            params["states[]"] = cleaned
         if start_time:
             params["start_time"] = str(start_time)
         if end_time:

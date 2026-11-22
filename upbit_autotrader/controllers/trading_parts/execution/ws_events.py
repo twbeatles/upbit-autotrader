@@ -26,3 +26,6 @@ def _handle_ws_order_event(self, data: dict):
             elif state in ("cancel", "cancelled"):
                 self._transition_pending(market, "cancel", reason="ws_myorder_cancel")
                 self._mark_reconciliation_dirty()
+            elif state == "prevented":
+                # SMP 자전거래 방지 부분 차감: 주문은 유지되므로 REST 재조회를 앞당긴다.
+                self._mark_reconciliation_dirty()

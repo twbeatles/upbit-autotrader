@@ -6,7 +6,8 @@ Follows the official Upbit Open API specifications (2026).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,158 @@ class UpbitAccountMixin:
             return []
         res = self._request("GET", f"/v1/pockets/{pocket_id}/balance", rate_group="exchange")
         return list(res) if isinstance(res, list) else []
+
+    def list_pocket_api_keys(self) -> List[Dict[str, Any]]:
+        """GET /v1/pockets/api_keys - 포켓별 API Key 목록 조회 (포켓관리 권한 필요)."""
+        res = self._request("GET", "/v1/pockets/api_keys", rate_group="exchange")
+        return list(res) if isinstance(res, list) else []
+
+    def list_api_keys(self) -> List[Dict[str, Any]]:
+        """GET /v1/api_keys - API Key 목록 조회 (Access Key 식별자·만료일, 시크릿 미포함)."""
+        res = self._request("GET", "/v1/api_keys", rate_group="exchange")
+        return list(res) if isinstance(res, list) else []
+
+    @staticmethod
+    def _validate_transfer_identifier(identifier: Optional[str]) -> Optional[str]:
+        """포켓 이전용 identifier 검증: 1~64자 영숫자·언더스코어·점·하이픈."""
+        if identifier is None:
+            return None
+        text = str(identifier).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", text):
+            raise ValueError("identifier must be 1-64 chars of [A-Za-z0-9_.-].")
+        return text
+
+    def universal_transfer(
+        self,
+        to: str,
+        currency: str,
+        amount: Union[float, str],
+        from_pocket: Optional[str] = None,
+        identifier: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """POST /v1/pockets/universal_transfers - 메인포켓 자산 이전.
+
+        메인포켓 발급 API Key(포켓관리 권한) 전용. ``from`` 생략 시 요청 키의
+        포켓이 기본값이다. 동일 포켓 간 이전(``from == to``)은 거부된다.
+        """
+        dest = str(to or "").strip()
+        if not dest:
+            raise ValueError("to (destination pocket UUID) is required.")
+        src = str(from_pocket or "").strip() or None
+        if src and src == dest:
+            raise ValueError("from and to pockets must be different.")
+        cur = str(currency or "").upper().replace("KRW-", "").strip()
+        if not cur:
+            raise ValueError("currency is required.")
+        body: Dict[str, Any] = {"to": dest, "currency": cur, "amount": str(amount)}
+        if src:
+            body["from"] = src
+        ident = self._validate_transfer_identifier(identifier)
+        if ident:
+            body["identifier"] = ident
+        return self._request("POST", "/v1/pockets/universal_transfers", json_data=body, rate_group="exchange")
+
+    def list_universal_transfers(
+        self,
+        from_pocket: Optional[str] = None,
+        to: Optional[str] = None,
+        states: Optional[List[str]] = None,
+        uuids: Optional[List[str]] = None,
+        identifiers: Optional[List[str]] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        currency: Optional[str] = None,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """GET /v1/pockets/universal_transfers - 메인포켓 자산 이전 내역 조회 (최대 7일)."""
+        params = self._transfer_history_params(
+            from_pocket=from_pocket, to=to, states=states, uuids=uuids,
+            identifiers=identifiers, start_time=start_time, end_time=end_time,
+            currency=currency, limit=limit,
+        )
+        res = self._request("GET", "/v1/pockets/universal_transfers", params=params, rate_group="exchange")
+        return list(res) if isinstance(res, list) else []
+
+    def sub_pocket_transfer(
+        self,
+        currency: str,
+        amount: Union[float, str],
+        to: Optional[str] = None,
+        identifier: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """POST /v1/pockets/transfers - 서브포켓 자산 이전.
+
+        서브포켓 발급 API Key(자산이전 권한) 전용. ``to`` 생략 시 메인포켓으로
+        이전된다.
+        """
+        cur = str(currency or "").upper().replace("KRW-", "").strip()
+        if not cur:
+            raise ValueError("currency is required.")
+        body: Dict[str, Any] = {"currency": cur, "amount": str(amount)}
+        if to:
+            body["to"] = str(to).strip()
+        ident = self._validate_transfer_identifier(identifier)
+        if ident:
+            body["identifier"] = ident
+        return self._request("POST", "/v1/pockets/transfers", json_data=body, rate_group="exchange")
+
+    def list_sub_pocket_transfers(
+        self,
+        from_pocket: Optional[str] = None,
+        to: Optional[str] = None,
+        states: Optional[List[str]] = None,
+        uuids: Optional[List[str]] = None,
+        identifiers: Optional[List[str]] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        currency: Optional[str] = None,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """GET /v1/pockets/transfers - 서브포켓 자산 이전 내역 조회 (최대 7일)."""
+        params = self._transfer_history_params(
+            from_pocket=from_pocket, to=to, states=states, uuids=uuids,
+            identifiers=identifiers, start_time=start_time, end_time=end_time,
+            currency=currency, limit=limit,
+        )
+        res = self._request("GET", "/v1/pockets/transfers", params=params, rate_group="exchange")
+        return list(res) if isinstance(res, list) else []
+
+    @staticmethod
+    def _transfer_history_params(
+        from_pocket: Optional[str] = None,
+        to: Optional[str] = None,
+        states: Optional[List[str]] = None,
+        uuids: Optional[List[str]] = None,
+        identifiers: Optional[List[str]] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        currency: Optional[str] = None,
+        limit: int = 20,
+    ) -> Dict[str, Any]:
+        """포켓 이전 내역 조회 공통 쿼리 파라미터 (uuids/identifiers 최대 20개, limit 최대 100)."""
+        params: Dict[str, Any] = {"limit": max(1, min(100, int(limit)))}
+        if from_pocket:
+            params["from"] = str(from_pocket).strip()
+        if to:
+            params["to"] = str(to).strip()
+        if states:
+            cleaned = [str(s).strip() for s in states if str(s or "").strip()]
+            if not cleaned:
+                raise ValueError("states must contain at least one non-empty value.")
+            params["states[]"] = cleaned
+        for key, values in (("uuids[]", uuids), ("identifiers[]", identifiers)):
+            if values:
+                cleaned = [str(v).strip() for v in values if str(v or "").strip()][:20]
+                if not cleaned:
+                    raise ValueError(f"{key} must contain at least one non-empty value.")
+                params[key] = cleaned
+        if start_time:
+            params["start_time"] = str(start_time)
+        if end_time:
+            params["end_time"] = str(end_time)
+        if currency:
+            params["currency"] = str(currency).upper().replace("KRW-", "").strip()
+        return params
 
     def get_deposits(
         self,

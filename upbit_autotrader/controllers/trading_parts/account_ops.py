@@ -394,3 +394,41 @@ def _handle_ws_announcement_event(self, data: dict):
         if hasattr(self, "logger"):
             self.logger.warning(f"Error handling WebSocket announcement event: {exc}")
 
+
+def _handle_ws_indicator_event(self, data: dict):
+    """기술적 지표 WS 값 수신 처리 (국내 공지 2026-09-23, 캔들 마감 시점 전송).
+
+    구독 이후 처음 마감되는 캔들부터 전송되며 스냅샷은 제공되지 않는다.
+    수신 기록용으로 로그만 남기며 자동매매 판단에는 사용하지 않는다.
+    """
+    if not isinstance(data, dict):
+        return
+    try:
+        codes = data.get("codes") or ([data.get("code")] if data.get("code") else [])
+        timeframe = str(data.get("timeframe") or "")
+        msg = f"[지표 수신] codes={codes} timeframe={timeframe}"
+        if hasattr(self, "log"):
+            self.log(msg)
+        if hasattr(self, "logger"):
+            self.logger.info(f"WebSocket Indicator: {msg} data_keys={sorted(str(k) for k in data.keys())}")
+    except Exception as exc:
+        if hasattr(self, "logger"):
+            self.logger.warning(f"Error handling WebSocket indicator event: {exc}")
+
+
+def _handle_ws_indicator_signal_event(self, data: dict):
+    """기술적 지표 조건 이벤트 수신 처리 (미충족->충족 전환 시점 1회 전송)."""
+    if not isinstance(data, dict):
+        return
+    try:
+        codes = data.get("codes") or ([data.get("code")] if data.get("code") else [])
+        timeframe = str(data.get("timeframe") or "")
+        msg = f"[지표 조건충족] codes={codes} timeframe={timeframe}"
+        if hasattr(self, "log"):
+            self.log(msg)
+        if hasattr(self, "logger"):
+            self.logger.info(f"WebSocket IndicatorSignal: {msg} data_keys={sorted(str(k) for k in data.keys())}")
+    except Exception as exc:
+        if hasattr(self, "logger"):
+            self.logger.warning(f"Error handling WebSocket indicator signal event: {exc}")
+

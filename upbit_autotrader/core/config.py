@@ -243,6 +243,11 @@ class Config:
     DEFAULT_TICKET_REQUIRE_CONFIRM = True
     DEFAULT_MAX_ORDERBOOK_SPREAD_BPS = 40.0
     DEFAULT_WS_ANNOUNCEMENT_CATEGORIES = ["trade", "notice", "maintenance"]
+    # 기술적 지표 WS 구독 (국내 공지 2026-09-23). 기본 OFF(빈 목록)이며,
+    # 설정 시 PriceUpdateThread가 /info 엔드포인트로 별도 연결한다.
+    # 예: [{"kind": "indicator", "codes": ["KRW-BTC"], "timeframe": "15m",
+    #        "indicators": [{"type": "rsi", "params": {"period": 14}}]}]
+    DEFAULT_WS_INDICATOR_SUBSCRIPTIONS: list = []
 
     MAX_LOG_LINES = 500
     INDICATOR_CACHE_TTL_BY_INTERVAL = {

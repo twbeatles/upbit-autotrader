@@ -40,6 +40,8 @@ def test_test_order_uses_order_test_group():
         args, kwargs = m.call_args
         assert args == ("POST", "/v1/order/test")
         assert kwargs["rate_group"] == "order-test"
+        # 2026-11-09 SMP 기본값 변경: 테스트 주문도 none 명시 전송
+        assert kwargs["json_data"]["smp_type"] == "none"
 
 
 def test_transfer_read_only_endpoints():

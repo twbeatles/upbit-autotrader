@@ -6,6 +6,9 @@ from unittest.mock import MagicMock, patch
 from upbit_autotrader.controllers.trading_parts.lifecycle_ops import (
     _recover_exchange_open_orders,
 )
+from upbit_autotrader.controllers.trading_parts.order_api.retry import (
+    _resolve_api_rate_group,
+)
 from upbit_autotrader.controllers.trading_parts.order_api_ops import (
     _extract_chance_all_fees_bps,
     _extract_chance_fee_bps,
@@ -100,3 +103,13 @@ def test_recover_exchange_open_orders():
         assert recovered == 1
         assert "exchange-open-uuid-1" in manual_reviews
         assert manual_reviews["exchange-open-uuid-1"]["ticker"] == "KRW-BTC"
+
+
+def test_resolve_api_rate_group_for_new_read_apis():
+    """Read-only list_* APIs map to exchange_default; transfers never auto-resolve."""
+    assert _resolve_api_rate_group("list_universal_transfers") == "exchange_default"
+    assert _resolve_api_rate_group("list_sub_pocket_transfers") == "exchange_default"
+    assert _resolve_api_rate_group("list_pocket_api_keys") == "exchange_default"
+    assert _resolve_api_rate_group("cancel_open_orders") == "order-cancel-all"
+    assert _resolve_api_rate_group("cancel_and_new_order") == "order"
+    assert _resolve_api_rate_group("get_candles_seconds") == "exchange_default"

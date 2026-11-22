@@ -21,6 +21,10 @@ def _create_price_thread(self):
         self.price_thread.asset_event_received.connect(self._handle_ws_asset_event)
     if hasattr(self, "_handle_ws_announcement_event"):
         self.price_thread.announcement_event_received.connect(self._handle_ws_announcement_event)
+    if hasattr(self, "_handle_ws_indicator_event"):
+        self.price_thread.indicator_event_received.connect(self._handle_ws_indicator_event)
+    if hasattr(self, "_handle_ws_indicator_signal_event"):
+        self.price_thread.indicator_signal_event_received.connect(self._handle_ws_indicator_signal_event)
 
 
 def _restart_price_thread(self, coins):

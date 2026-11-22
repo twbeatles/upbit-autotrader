@@ -21,7 +21,10 @@ def _resolve_api_rate_group(operation_name: str) -> str:
         return "order-cancel-all"
     if any(token in label for token in ("buy_market_order", "sell_market_order", "create_order", "cancel_and_new")):
         return "order"
-    if label.startswith(("get_", "cancel_order", "get_balance", "get_balances", "get_order", "get_chance", "get_pockets")):
+    # NOTE: 포켓 자산 이전 실행(universal_transfer/sub_pocket_transfer)은
+    # 자금 이동 쓰기이므로 blind retry 래퍼에 태우지 않는다 (identifier 멱등키를
+    # 쓰더라도 재시도 정책은 호출자가 명시한다). 읽기 전용 list_*는 재시도 안전.
+    if label.startswith(("get_", "list_", "cancel_order", "get_balance", "get_balances", "get_order", "get_chance", "get_pockets")):
         return "exchange_default"
     return "quotation"
 

@@ -134,6 +134,8 @@ class TraderTradingController(ControllerTypeBase):
     _seed_paper_balance_once = _account_ops._seed_paper_balance_once
     _handle_ws_asset_event = _account_ops._handle_ws_asset_event
     _handle_ws_announcement_event = _account_ops._handle_ws_announcement_event
+    _handle_ws_indicator_event = _account_ops._handle_ws_indicator_event
+    _handle_ws_indicator_signal_event = _account_ops._handle_ws_indicator_signal_event
 
     _place_buy_order = _order_api_ops._place_buy_order
     _place_sell_order = _order_api_ops._place_sell_order

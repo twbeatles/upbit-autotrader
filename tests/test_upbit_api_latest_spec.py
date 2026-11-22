@@ -137,6 +137,8 @@ def test_cancel_and_new_order_success():
         assert body["new_volume"] == "0.01"
         assert body["new_time_in_force"] == "ioc"
         assert body["new_identifier"] == "my-client-id"
+        # 2026-11-09 SMP 기본값 변경: 미지정 시 none 명시 전송
+        assert body["new_smp_type"] == "none"
 
 
 def test_cancel_and_new_order_validation_errors():
@@ -171,8 +173,29 @@ def test_cancel_open_orders_success():
         assert kwargs["rate_group"] == "order-cancel-all"
         params = kwargs["params"]
         assert params["cancel_side"] == "bid"
-        assert params["quote_currencies"] == ["KRW"]
+        # 공식 스펙: 쉼표 연결 문자열 전송 (예 "KRW,BTC")
+        assert params["quote_currencies"] == "KRW"
         assert params["count"] == 50
+
+    with patch.object(client, "_request") as mock_req:
+        mock_req.return_value = {"cancelled_count": 3}
+        client.cancel_open_orders(
+            pairs=["KRW-BTC", "KRW-ETH"],
+            excluded_pairs=["KRW-ETH"],
+            count=999,
+        )
+        _, kwargs = mock_req.call_args
+        params = kwargs["params"]
+        assert params["pairs"] == "KRW-BTC,KRW-ETH"
+        assert params["excluded_pairs"] == "KRW-ETH"
+        assert params["count"] == 300
+
+
+def test_cancel_open_orders_rejects_bad_side():
+    """Verify cancel_side only accepts all/bid/ask per Upbit docs."""
+    client = UpbitRestClient(access_key="acc", secret_key="sec")
+    with pytest.raises(ValueError, match="cancel_side"):
+        client.cancel_open_orders(cancel_side="both")
 
 
 def test_cancel_open_orders_mutual_exclusion():
@@ -195,6 +218,28 @@ def test_create_order_post_only_and_smp_type():
             volume=0.001,
             ord_type="limit",
             post_only=True,
+        )
+        _, kwargs = mock_req.call_args
+        assert kwargs["json_data"]["time_in_force"] == "post_only"
+        assert kwargs["json_data"]["smp_type"] == "none"
+
+    # 2026-11-09 SMP 기본값 변경: 미지정 시 none 명시 전송 (기존 동작 유지)
+    with patch.object(client, "_request") as mock_req:
+        mock_req.return_value = {"uuid": "ord-2"}
+        client.create_order(market="KRW-BTC", side="bid", price=60000000, volume=0.001)
+        _, kwargs = mock_req.call_args
+        assert kwargs["json_data"]["smp_type"] == "none"
+
+    # post_only는 smp_type="none"과 함께 사용 가능
+    with patch.object(client, "_request") as mock_req:
+        mock_req.return_value = {"uuid": "ord-3"}
+        client.create_order(
+            market="KRW-BTC",
+            side="bid",
+            price=60000000,
+            volume=0.001,
+            post_only=True,
+            smp_type="none",
         )
         _, kwargs = mock_req.call_args
         assert kwargs["json_data"]["time_in_force"] == "post_only"
@@ -376,9 +421,194 @@ def test_facade_exposes_new_api_and_ws_handlers():
     expected_new_attrs = [
         "_handle_ws_asset_event",
         "_handle_ws_announcement_event",
+        "_handle_ws_indicator_event",
+        "_handle_ws_indicator_signal_event",
         "_api_cancel_open_orders",
         "_api_cancel_and_new_order",
     ]
     for attr_name in expected_new_attrs:
         assert hasattr(TraderTradingController, attr_name), f"{attr_name} must be exposed on facade"
         assert callable(getattr(TraderTradingController, attr_name))
+
+
+# =============================================================================
+# 7. API Path Format & Error Handling Tests (2026-11-16 Notice)
+# =============================================================================
+
+def test_path_normalization_single_slash_no_trailing():
+    """Verify request paths are normalized (no //, no trailing /) per 2026-11-16 notice."""
+    from upbit_autotrader.services.upbit.transport import UpbitTransportMixin
+
+    assert UpbitTransportMixin._normalize_path("/v1/orders") == "/v1/orders"
+    assert UpbitTransportMixin._normalize_path("/v1/orders/") == "/v1/orders"
+    assert UpbitTransportMixin._normalize_path("//v1//orders//") == "/v1/orders"
+    assert UpbitTransportMixin._normalize_path("v1/orders") == "/v1/orders"
+
+
+def test_418_teapot_treated_as_rate_limit():
+    """Verify HTTP 418 (repeated excessive requests) penalizes like 429."""
+    client = UpbitRestClient(access_key="acc", secret_key="sec")
+
+    with patch.object(client.session, "get") as mock_get:
+        mock_resp = MagicMock()
+        mock_resp.ok = False
+        mock_resp.status_code = 418
+        mock_resp.text = "I'm a teapot"
+        mock_resp.headers = {}
+        mock_get.return_value = mock_resp
+
+        with pytest.raises(RuntimeError, match="418"):
+            client.get_balances()
+
+
+# =============================================================================
+# 8. Closed Orders states[] & Limit Tests
+# =============================================================================
+
+def test_get_closed_orders_states_and_limit_clamp():
+    """Verify states[] array support and limit clamp (max 1000) per docs."""
+    client = UpbitRestClient(access_key="acc", secret_key="sec")
+
+    with patch.object(client, "_request", return_value=[]) as mock_req:
+        client.get_closed_orders(market="KRW-BTC", states=["done", "cancel"], limit=5000)
+        _, kwargs = mock_req.call_args
+        assert kwargs["params"]["states[]"] == ["done", "cancel"]
+        assert kwargs["params"]["limit"] == 1000
+        assert "state" not in kwargs["params"]
+
+    with pytest.raises(ValueError, match="cannot be specified simultaneously"):
+        client.get_closed_orders(state="done", states=["done"])
+
+
+# =============================================================================
+# 9. Pocket Transfer API Tests (2026-09-01 / Terms 2026-12-10)
+# =============================================================================
+
+def test_pocket_transfer_endpoints():
+    """Verify pocket transfer execution/history endpoints and validation."""
+    client = UpbitRestClient(access_key="acc", secret_key="sec")
+
+    with patch.object(client, "_request", return_value={"uuid": "t-1"}) as mock_req:
+        client.universal_transfer(to="sub-uuid", currency="KRW-BTC", amount="10000")
+        args, kwargs = mock_req.call_args
+        assert args == ("POST", "/v1/pockets/universal_transfers")
+        assert kwargs["json_data"]["currency"] == "BTC"
+
+    with patch.object(client, "_request", return_value=[]) as mock_req:
+        client.list_universal_transfers(states=["done"], limit=500)
+        args, kwargs = mock_req.call_args
+        assert args[1] == "/v1/pockets/universal_transfers"
+        assert kwargs["params"]["states[]"] == ["done"]
+        assert kwargs["params"]["limit"] == 100
+
+    with patch.object(client, "_request", return_value={"uuid": "t-2"}) as mock_req:
+        client.sub_pocket_transfer(currency="BTC", amount=0.01)
+        args, kwargs = mock_req.call_args
+        assert args == ("POST", "/v1/pockets/transfers")
+        assert "to" not in kwargs["json_data"]
+
+    with patch.object(client, "_request", return_value=[]) as mock_req:
+        client.list_sub_pocket_transfers(currency="BTC")
+        args, kwargs = mock_req.call_args
+        assert args[1] == "/v1/pockets/transfers"
+        assert kwargs["params"]["currency"] == "BTC"
+
+    with pytest.raises(ValueError, match="must be different"):
+        client.universal_transfer(to="same", currency="KRW", amount=1, from_pocket="same")
+    with pytest.raises(ValueError, match="identifier"):
+        client.universal_transfer(to="sub", currency="KRW", amount=1, identifier="bad id!")
+
+
+# =============================================================================
+# 10. Market Data Additions (seconds candles, tickers by quote, orderbook clamp)
+# =============================================================================
+
+def test_seconds_candles_and_tickers_by_quote():
+    """Verify GET /v1/candles/seconds and GET /v1/ticker/all endpoints."""
+    client = UpbitRestClient(access_key="acc", secret_key="sec")
+
+    with patch.object(client, "_request", return_value=[]) as mock_req:
+        client.get_candles_seconds("KRW-BTC", count=999)
+        args, kwargs = mock_req.call_args
+        assert args[1] == "/v1/candles/seconds"
+        assert kwargs["params"]["count"] == 200
+        assert kwargs["auth"] is False
+
+    with patch.object(client, "_request", return_value=[]) as mock_req:
+        client.get_tickers_by_quote(["krw", "btc"])
+        args, kwargs = mock_req.call_args
+        assert args[1] == "/v1/ticker/all"
+        assert kwargs["params"] == {"quote_currencies": "KRW,BTC"}
+
+
+def test_orderbook_count_clamped_to_30():
+    """Verify orderbook count follows 2025-07-02 expansion (max 30 levels)."""
+    client = UpbitRestClient(access_key="acc", secret_key="sec")
+
+    with patch.object(client, "_request", return_value=[]) as mock_req:
+        client.get_orderbook("KRW-BTC", count=99)
+        _, kwargs = mock_req.call_args
+        assert kwargs["params"]["count"] == 30
+
+
+# =============================================================================
+# 11. Indicator WebSocket Tests (2026-09-23 Feature)
+# =============================================================================
+
+def test_websocket_indicator_subscription_and_dispatch():
+    """Verify indicator/indicator_signal subscription payload and dispatch."""
+    received = []
+    client = UpbitWebSocketClient(
+        access_key="acc",
+        secret_key="sec",
+        markets=["KRW-BTC"],
+        on_indicator=lambda d: received.append(("indicator", d)),
+        on_indicator_signal=lambda d: received.append(("signal", d)),
+        indicator_subscriptions=[
+            {
+                "kind": "indicator",
+                "codes": ["KRW-BTC"],
+                "timeframe": "15m",
+                "indicators": [{"type": "rsi", "params": {"period": 14}}],
+            },
+            {
+                "kind": "indicator_signal",
+                "codes": ["KRW-BTC"],
+                "timeframe": "60m",
+                "indicators": [{"type": "rsi", "params": {"period": 14}}],
+            },
+        ],
+    )
+
+    payload = json.loads(client._get_subscribe_payload())
+    types = [item.get("type") for item in payload if isinstance(item, dict)]
+    assert "indicator" in types
+    assert "indicator_signal" in types
+    ind = next(item for item in payload if item.get("type") == "indicator")
+    assert ind["timeframe"] == "15m"
+    assert ind["codes"] == ["KRW-BTC"]
+
+    client._on_message(None, json.dumps({"type": "indicator", "code": "KRW-BTC"}))
+    client._on_message(None, json.dumps({"type": "indicator_signal", "code": "KRW-BTC"}))
+    assert [k for k, _ in received] == ["indicator", "signal"]
+
+    with pytest.raises(ValueError, match="timeframe"):
+        UpbitWebSocketClient(
+            access_key="acc",
+            secret_key="sec",
+            indicator_subscriptions=[
+                {"codes": ["KRW-BTC"], "timeframe": "1m", "indicators": [{"type": "rsi"}]},
+            ],
+        )._get_subscribe_payload()
+
+
+def test_websocket_error_name_routing():
+    """Verify WS error responses are routed via error.name (2026-11-16 notice)."""
+    errors = []
+    client = UpbitWebSocketClient(on_error=lambda e: errors.append(e))
+    client._on_message(
+        None,
+        json.dumps({"error": {"name": "INVALID_PARAM", "message": "bad categories"}}),
+    )
+    assert len(errors) == 1
+    assert "INVALID_PARAM" in str(errors[0])

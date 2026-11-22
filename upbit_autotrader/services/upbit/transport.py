@@ -6,6 +6,7 @@ Follows the official Upbit Open API specifications (2026).
 from __future__ import annotations
 
 import logging
+import re
 import urllib.parse
 from typing import Any, Dict, Optional
 
@@ -35,7 +36,8 @@ class UpbitTransportMixin:
         rate_group: str = "default",
         auth: bool = True,
     ) -> Any:
-        url = f"{self.BASE_URL}{path}"
+        # 2026-11-16 공지: API Path 형식 준수 (선행/중간 슬래시 1개, 후행 슬래시 금지).
+        url = f"{self.BASE_URL}{self._normalize_path(path)}"
 
         # Open API 2026 guidelines: Prevent duplicate headers across session and request
         if "Content-Type" in self.session.headers:
@@ -88,17 +90,32 @@ class UpbitTransportMixin:
 
         self.rate_limit_state.observe_response(rate_group, resp)
 
-        if resp.status_code == 429:
+        if resp.status_code in (429, 418):
+            # 429: 요청 수 제한 초과, 418: 과도한 반복 요청으로 인한 제한.
             self.rate_limit_state.penalize(rate_group, seconds=2.0)
-            raise RuntimeError(f"Upbit Rate Limit (429) hit on {path}: {resp.text}")
+            raise RuntimeError(f"Upbit Rate Limit ({resp.status_code}) hit on {path}: {resp.text}")
 
         if not resp.ok:
+            # 2026-11-16 공지: 오류 식별은 error.name 기준으로 처리한다
+            # (error.message는 안내 문구로 변경될 수 있음).
             try:
                 err_body = resp.json()
-                err_msg = err_body.get("error", {}).get("message", resp.text)
-                err_name = err_body.get("error", {}).get("name", "ApiError")
+                err_obj = err_body.get("error", {}) if isinstance(err_body, dict) else {}
+                err_name = err_obj.get("name", "ApiError") if isinstance(err_obj, dict) else "ApiError"
+                err_msg = err_obj.get("message", resp.text) if isinstance(err_obj, dict) else resp.text
                 raise RuntimeError(f"Upbit API error ({resp.status_code}, {err_name}): {err_msg}")
             except (ValueError, KeyError):
                 resp.raise_for_status()
 
         return resp.json()
+
+    @staticmethod
+    def _normalize_path(path: Any) -> str:
+        """요청 Path 정규화: 중복 슬래시 제거, 후행 슬래시 제거, 선행 슬래시 보장."""
+        text = str(path or "")
+        if not text.startswith("/"):
+            text = "/" + text
+        text = re.sub(r"/{2,}", "/", text)
+        if len(text) > 1:
+            text = text.rstrip("/")
+        return text or "/"

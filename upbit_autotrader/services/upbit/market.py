@@ -71,13 +71,13 @@ class UpbitMarketMixin:
         markets: Union[str, List[str]],
         count: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """GET /v1/orderbook - 호가 정보 조회."""
+        """GET /v1/orderbook - 호가 정보 조회 (2025-07-02 count 확장: 최대 30호가)."""
         if not markets:
             return []
         market_str = ",".join(markets) if isinstance(markets, list) else str(markets).strip()
         params: Dict[str, Any] = {"markets": market_str}
         if count is not None:
-            params["count"] = int(count)
+            params["count"] = max(1, min(30, int(count)))
         res = self._request("GET", "/v1/orderbook", params=params, rate_group="quotation_orderbook", auth=False)
         return list(res) if isinstance(res, list) else []
 
@@ -90,6 +90,19 @@ class UpbitMarketMixin:
         if markets:
             params["markets"] = ",".join(markets) if isinstance(markets, list) else str(markets).strip()
         res = self._request("GET", "/v1/orderbook/instruments", params=params, rate_group="quotation_orderbook", auth=False)
+        return list(res) if isinstance(res, list) else []
+
+    def get_candles_seconds(
+        self,
+        market: str,
+        count: int = 1,
+        to: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """GET /v1/candles/seconds - 초 캔들 조회 (최근 3개월, count 최대 200, 기본 1)."""
+        params: Dict[str, Any] = {"market": str(market), "count": max(1, min(200, int(count)))}
+        if to:
+            params["to"] = str(to)
+        res = self._request("GET", "/v1/candles/seconds", params=params, rate_group="quotation_candle", auth=False)
         return list(res) if isinstance(res, list) else []
 
     def get_candles_minutes(
@@ -161,6 +174,28 @@ class UpbitMarketMixin:
             "GET",
             "/v1/ticker",
             params={"markets": market_str},
+            rate_group="quotation_ticker",
+            auth=False,
+        )
+        return list(res) if isinstance(res, list) else []
+
+    def get_tickers_by_quote(
+        self,
+        quote_currencies: Union[str, List[str]],
+    ) -> List[Dict[str, Any]]:
+        """GET /v1/ticker/all - 호가 통화 기준 티커 전체 조회 (예 "KRW,BTC")."""
+        if not quote_currencies:
+            return []
+        if isinstance(quote_currencies, str):
+            joined = quote_currencies.strip().upper()
+        else:
+            joined = ",".join(str(c).strip().upper() for c in quote_currencies if str(c or "").strip())
+        if not joined:
+            return []
+        res = self._request(
+            "GET",
+            "/v1/ticker/all",
+            params={"quote_currencies": joined},
             rate_group="quotation_ticker",
             auth=False,
         )
