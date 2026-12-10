@@ -403,5 +403,6 @@ pyinstaller --noconfirm --clean --distpath upbit_dist --workpath upbit_build upb
 ## 참고 문서
 
 - 개선 내역 및 갭 리뷰: `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`
+- pyupbit 의존성 점검: `PYUPBIT_DEPENDENCY_REVIEW.md`
 - 개발 가이드: `CLAUDE.md`, `GEMINI.md`
 - 레거시 호환 가이드: `legacy_wrappers/README.md`

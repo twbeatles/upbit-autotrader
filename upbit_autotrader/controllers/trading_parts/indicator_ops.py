@@ -11,6 +11,7 @@ from upbit_autotrader.controllers.trading_parts.indicator_parts import (
 # Runtime bindings injected by trading_controller facade
 Config = cast(Any, None)
 pd = cast(Any, None)
+# 정상 경로는 bind_runtime 주입이며, 단독 import 상태에서는 None이다.
 pyupbit = cast(Any, None)
 time = cast(Any, None)
 

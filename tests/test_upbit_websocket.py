@@ -143,9 +143,9 @@ def test_handle_ws_indicator_events_log_only():
     assert any("15m" in m for m in logs)
     assert any("60m" in m for m in logs)
 
-    # Non-dict payloads are ignored
-    _handle_ws_indicator_event(trader, None)
-    _handle_ws_indicator_signal_event(trader, "bad")
+    # Non-dict payloads are ignored (intentionally off-contract calls)
+    _handle_ws_indicator_event(trader, None)  # type: ignore[arg-type]
+    _handle_ws_indicator_signal_event(trader, "bad")  # type: ignore[arg-type]
     assert len(logs) == 2
 
 

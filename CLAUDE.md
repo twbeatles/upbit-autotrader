@@ -123,12 +123,13 @@ pre-commit run --all-files
 - 주문 로직 변경 시 pending lifecycle, reserved KRW, reconciliation dirty flag를 함께 확인합니다.
 - TWAP 변경 시 slice 최소 주문 금액과 fallback metadata를 검증합니다.
 - 외부 데이터 실패는 neutral fallback과 fail-closed 옵션을 구분해서 처리합니다.
-- 문서 수정 시 `README.md`, `CLAUDE.md`, `GEMINI.md`, `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md` 간 참조가 깨지지 않게 유지합니다.
+- 문서 수정 시 `README.md`, `CLAUDE.md`, `GEMINI.md`, `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`, `PYUPBIT_DEPENDENCY_REVIEW.md` 간 참조가 깨지지 않게 유지합니다.
 - `upbit_trader.spec`는 `collect_submodules("upbit_autotrader")` 기반이므로 대부분 새 모듈 추가는 자동 수집됩니다.
 
 ## 참고 문서
 
 - `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`
+- `PYUPBIT_DEPENDENCY_REVIEW.md`
 - `legacy_wrappers/README.md`
 
 <!-- SPECKIT-AGENT-GUIDE:START -->

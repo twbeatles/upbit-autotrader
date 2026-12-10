@@ -23,6 +23,9 @@ class UpbitMarketMixin:
         res = self._request("GET", "/v1/market/all", params=params, rate_group="quotation", auth=False)
         return list(res) if isinstance(res, list) else []
 
+    #: /v1/ticker 호출 1회에 담는 최대 종목 수 (pyupbit의 200건 슬라이싱과 동일).
+    TICKER_CHUNK_SIZE = 200
+
     def get_current_price(
         self,
         ticker_or_tickers: Union[str, List[str]],
@@ -32,33 +35,42 @@ class UpbitMarketMixin:
             return None
 
         if isinstance(ticker_or_tickers, list):
-            markets = ",".join([str(t).strip() for t in ticker_or_tickers if t])
+            tickers = [str(t).strip() for t in ticker_or_tickers if str(t or "").strip()]
             is_single = len(ticker_or_tickers) == 1
         else:
-            markets = str(ticker_or_tickers).strip()
+            tickers = [str(ticker_or_tickers).strip()] if str(ticker_or_tickers or "").strip() else []
             is_single = True
 
-        if not markets:
+        if not tickers:
             return None
 
-        res = self._request(
-            "GET",
-            "/v1/ticker",
-            params={"markets": markets},
-            rate_group="quotation_ticker",
-            auth=False,
-        )
-        if not isinstance(res, list) or not res:
+        if is_single:
+            tickers = tickers[:1]
+
+        rows: List[Dict[str, Any]] = []
+        for idx in range(0, len(tickers), self.TICKER_CHUNK_SIZE):
+            chunk = ",".join(tickers[idx:idx + self.TICKER_CHUNK_SIZE])
+            res = self._request(
+                "GET",
+                "/v1/ticker",
+                params={"markets": chunk},
+                rate_group="quotation_ticker",
+                auth=False,
+            )
+            if isinstance(res, list):
+                rows.extend(row for row in res if isinstance(row, dict))
+
+        if not rows:
             return None
 
-        if is_single and len(res) == 1:
+        if is_single and len(rows) == 1:
             try:
-                return float(res[0].get("trade_price", 0.0) or 0.0)
+                return float(rows[0].get("trade_price", 0.0) or 0.0)
             except (TypeError, ValueError):
                 return 0.0
 
         price_map: Dict[str, float] = {}
-        for row in res:
+        for row in rows:
             market = str(row.get("market") or "")
             try:
                 price_map[market] = float(row.get("trade_price", 0.0) or 0.0)
@@ -232,6 +244,9 @@ class UpbitMarketMixin:
         )
         return list(res) if isinstance(res, list) else []
 
+    #: 캔들 조회 1회에 요청하는 최대 개수 (업비트 제한 200, pyupbit도 동일).
+    CANDLE_PAGE_SIZE = 200
+
     def get_ohlcv(
         self,
         ticker: str,
@@ -242,6 +257,10 @@ class UpbitMarketMixin:
         """
         Fetch OHLCV historical candle data as a pandas DataFrame.
         Compatible with pyupbit.get_ohlcv output format.
+
+        ``count``가 200을 넘으면 ``to``를 과거로 이동하며 반복 조회한다
+        (pyupbit.get_ohlcv의 페이지네이션과 동일). ``seconds`` 계열 interval은
+        초 캔들로 조회한다.
         """
         import pandas as pd
 
@@ -249,28 +268,86 @@ class UpbitMarketMixin:
         if not ticker_str:
             return pd.DataFrame()
 
+        try:
+            total = max(1, int(count))
+        except (TypeError, ValueError):
+            total = 1
+
         interval_str = str(interval or "day").strip().lower()
-        if interval_str.startswith("minute"):
+        if interval_str in ("second", "seconds"):
+            candle_kind = "seconds"
+            candle_unit = 1
+        elif interval_str.startswith("minute"):
+            candle_kind = "minutes"
             try:
-                unit = int(interval_str.replace("minute", "") or 1)
+                candle_unit = int(interval_str.replace("minute", "") or 1)
             except ValueError:
-                unit = 1
-            raw_candles = self.get_candles_minutes(ticker_str, unit=unit, count=count, to=to)
+                candle_unit = 1
         elif interval_str in ("week", "weeks"):
-            raw_candles = self.get_candles_weeks(ticker_str, count=count, to=to)
+            candle_kind = "weeks"
+            candle_unit = 1
         elif interval_str in ("month", "months"):
-            raw_candles = self.get_candles_months(ticker_str, count=count, to=to)
+            candle_kind = "months"
+            candle_unit = 1
         else:
-            raw_candles = self.get_candles_days(ticker_str, count=count, to=to)
+            candle_kind = "days"
+            candle_unit = 1
+
+        def _fetch(market: str, count: int, to: Optional[str] = None) -> List[Dict[str, Any]]:
+            if candle_kind == "seconds":
+                return self.get_candles_seconds(market, count=count, to=to)
+            if candle_kind == "minutes":
+                return self.get_candles_minutes(market, unit=candle_unit, count=count, to=to)
+            if candle_kind == "weeks":
+                return self.get_candles_weeks(market, count=count, to=to)
+            if candle_kind == "months":
+                return self.get_candles_months(market, count=count, to=to)
+            return self.get_candles_days(market, count=count, to=to)
+
+        raw_candles: List[Dict[str, Any]] = []
+        seen_dt_page: set = set()
+        seen_to: set = set()
+        remaining = total
+        cur_to = str(to) if to else None
+        while remaining > 0:
+            query_count = min(self.CANDLE_PAGE_SIZE, remaining)
+            batch = _fetch(ticker_str, count=query_count, to=cur_to) or []
+            batch = [c for c in batch if isinstance(c, dict)]
+            if not batch:
+                break
+            # 페이지 경계 중복(``to`` 경계 캔들 재포함)은 시각 기준으로 제거한다.
+            added = 0
+            for c in batch:
+                key = c.get("candle_date_time_kst") or c.get("candle_date_time_utc")
+                if not key or key in seen_dt_page:
+                    continue
+                seen_dt_page.add(key)
+                raw_candles.append(c)
+                added += 1
+            remaining -= added
+            if added == 0:
+                break
+            if len(batch) < query_count:
+                break
+            oldest = batch[-1]
+            nxt = oldest.get("candle_date_time_utc") or oldest.get("candle_date_time_kst")
+            # Upbit ``to`` 파라미터 형식(``yyyy-MM-dd HH:mm:ss``)에 맞춘다.
+            nxt_str = str(nxt).replace("T", " ") if nxt else ""
+            if not nxt_str or nxt_str in seen_to:
+                break
+            seen_to.add(nxt_str)
+            cur_to = nxt_str
 
         if not raw_candles:
             return pd.DataFrame()
 
         records = []
+        seen_dt: set = set()
         for c in reversed(raw_candles):
-            if not isinstance(c, dict):
-                continue
             dt_str = c.get("candle_date_time_kst") or c.get("candle_date_time_utc")
+            if not dt_str or dt_str in seen_dt:
+                continue
+            seen_dt.add(dt_str)
             records.append({
                 "datetime": dt_str,
                 "open": float(c.get("opening_price", 0.0) or 0.0),
@@ -286,5 +363,4 @@ class UpbitMarketMixin:
 
         df = pd.DataFrame(records)
         df["datetime"] = pd.to_datetime(df["datetime"])
-        df.set_index("datetime", inplace=True)
-        return df
+        return df.set_index("datetime")

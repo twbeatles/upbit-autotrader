@@ -5,49 +5,96 @@ Upbit Backtester v1.0
 변동성 돌파 전략 등 다양한 전략의 과거 성과 분석
 """
 
-from typing import Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, cast
 
 import numpy as np
 import pandas as pd
-import pyupbit
 
 from upbit_autotrader.backtesting.models import BacktestResult, Trade
 
 
+def default_ohlcv_fetcher(ticker: str, interval: str = "day", count: int = 200) -> Any:
+    """기본 OHLCV 조회: pyupbit 직접 참조를 이 함수 하나로 격리한다.
+
+    호출부(테스트·네이티브 클라이언트)는 ``ohlcv_fetcher`` 인자로 대체할 수 있다.
+    조회 실패 시 pyupbit 규격대로 ``None``을 반환하고, 스키마 정규화는
+    :meth:`UpbitBacktestEngine.get_historical_data`가 담당한다.
+    """
+    try:
+        import pyupbit
+    except ImportError:
+        return None
+    try:
+        return pyupbit.get_ohlcv(ticker, interval=interval, count=count)
+    except Exception:
+        return None
+
+
 class UpbitBacktestEngine:
     """Upbit 백테스팅 엔진"""
-    
-    def __init__(self, initial_capital: float = 10_000_000):
+
+    def __init__(
+        self,
+        initial_capital: float = 10_000_000,
+        ohlcv_fetcher: Optional[Callable[..., Any]] = None,
+    ):
         self.initial_capital = initial_capital
         self.capital = initial_capital
         self.positions: Dict[str, Trade] = {}
         self.trades: List[Trade] = []
         self.equity_curve: List[float] = []
-        
+        # None이면 default_ohlcv_fetcher 사용. 테스트·네이티브 전환 시 주입한다.
+        self._ohlcv_fetcher = ohlcv_fetcher
+
     def reset(self):
         """엔진 초기화"""
         self.capital = self.initial_capital
         self.positions.clear()
         self.trades.clear()
         self.equity_curve.clear()
-    
-    def get_historical_data(self, ticker: str, interval: str = "day", 
-                           count: int = 200) -> pd.DataFrame:
-        """과거 데이터 조회"""
+
+    def get_historical_data(
+        self,
+        ticker: str,
+        interval: str = "day",
+        count: int = 200,
+        ohlcv_fetcher: Optional[Callable[..., Any]] = None,
+    ) -> pd.DataFrame:
+        """과거 데이터 조회.
+
+        pyupbit형(DataFrame, ``value`` 포함 가능)과 네이티브형(``datetime`` 인덱스)
+        모두 ``datetime, open, high, low, close, volume[, value]`` 컬럼으로 정규화한다.
+        """
+        fetcher = ohlcv_fetcher or self._ohlcv_fetcher or default_ohlcv_fetcher
         try:
-            df = pyupbit.get_ohlcv(ticker, interval=interval, count=count)
-            if df is not None:
-                df = df.reset_index()
-                df.columns = ['datetime', 'open', 'high', 'low', 'close', 'volume']
-            return df if df is not None else pd.DataFrame()
+            df = fetcher(ticker, interval=interval, count=count)
         except Exception as e:
             print(f"데이터 조회 실패: {e}")
             return pd.DataFrame()
+        if df is None:
+            return pd.DataFrame()
+        try:
+            df = df.reset_index()
+        except Exception as e:
+            print(f"데이터 조회 실패: {e}")
+            return pd.DataFrame()
+        if df.empty:
+            return pd.DataFrame()
+        columns = list(df.columns)
+        if columns and columns[0] != "datetime":
+            df = df.rename(columns={columns[0]: "datetime"})
+        keep = [c for c in ("datetime", "open", "high", "low", "close", "volume", "value") if c in df.columns]
+        required = ("datetime", "open", "high", "low", "close")
+        if any(c not in df.columns for c in required):
+            print(f"데이터 조회 실패: OHLCV 컬럼 부족 {columns}")
+            return pd.DataFrame()
+        return df[keep]
     
     def run_backtest(self, ticker: str, strategy_func: Callable,
                      interval: str = "day", count: int = 200,
                      commission: float = 0.0005,
-                     strategy_params: Optional[Dict[str, float]] = None) -> BacktestResult:
+                     strategy_params: Optional[Dict[str, float]] = None,
+                     ohlcv_fetcher: Optional[Callable[..., Any]] = None) -> BacktestResult:
         """
         백테스트 실행
         
@@ -63,7 +110,7 @@ class UpbitBacktestEngine:
         """
         self.reset()
         
-        df = self.get_historical_data(ticker, interval, count)
+        df = self.get_historical_data(ticker, interval, count, ohlcv_fetcher=ohlcv_fetcher)
         if df.empty:
             return BacktestResult(
                 start_date="", end_date="",

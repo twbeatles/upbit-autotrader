@@ -6,31 +6,47 @@ Williams %R, CCI, OBV, Ichimoku Cloud, Pivot Points, Parabolic SAR
 """
 
 from datetime import datetime
-from typing import Dict
+from typing import Any, Callable, Dict, Optional
 
 import pandas as pd
-import pyupbit
 
 from .momentum import MomentumIndicatorsMixin
 from .trend import TrendIndicatorsMixin
 from .volume import VolumeIndicatorsMixin
 
 
+def default_ohlcv_fetcher(ticker: str, interval: str = "day", count: int = 100) -> Any:
+    """기본 OHLCV 조회: pyupbit 직접 참조를 이 함수 하나로 격리한다."""
+    try:
+        import pyupbit
+    except ImportError:
+        return None
+    try:
+        return pyupbit.get_ohlcv(ticker, interval=interval, count=count)
+    except Exception:
+        return None
+
+
 class UpbitAdvancedIndicators(MomentumIndicatorsMixin, VolumeIndicatorsMixin, TrendIndicatorsMixin):
     """Facade composing indicator mixins (SOLID composition, OCP)."""
 
-    def __init__(self, trader=None):
+    def __init__(self, trader=None, ohlcv_fetcher: Optional[Callable[..., Any]] = None):
         self.trader = trader
+        # None이면 default_ohlcv_fetcher 사용. 테스트·네이티브 전환 시 주입한다.
+        self._ohlcv_fetcher = ohlcv_fetcher
 
     def get_ohlcv(self, ticker: str, interval: str = "day", count: int = 100) -> pd.DataFrame:
-        """OHLCV 데이터 조회"""
+        """OHLCV 데이터 조회 (실패 시 None 대신 빈 DataFrame 반환)."""
+        fetcher = self._ohlcv_fetcher or default_ohlcv_fetcher
         try:
-            df = pyupbit.get_ohlcv(ticker, interval=interval, count=count)
-            return df
+            df = fetcher(ticker, interval=interval, count=count)
         except Exception as e:
             if self.trader:
                 self.trader.log(f"[지표] OHLCV 조회 실패: {e}")
             return pd.DataFrame()
+        if df is None:
+            return pd.DataFrame()
+        return df
 
     def get_comprehensive_analysis(self, ticker: str) -> Dict:
         """모든 지표 종합 분석"""

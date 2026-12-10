@@ -22,6 +22,7 @@ pre-commit run --all-files
 ## 참고 문서
 
 - `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`
+- `PYUPBIT_DEPENDENCY_REVIEW.md`
 - `legacy_wrappers/README.md`
 
 <!-- SPECKIT-AGENT-GUIDE:START -->

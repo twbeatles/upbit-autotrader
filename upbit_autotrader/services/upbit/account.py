@@ -35,6 +35,57 @@ class UpbitAccountMixin:
                     return 0.0
         return 0.0
 
+    def get_avg_buy_price(self, currency: str = "KRW") -> float:
+        """특정 통화의 매수평균가 조회 (pyupbit.get_avg_buy_price 호환).
+
+        ``get_balances`` 1회 조회 뒤 메모리에서 집계하므로 추가 API 호출이 없다.
+        """
+        target = str(currency or "KRW").upper().replace("KRW-", "")
+        for item in self.get_balances():
+            if str(item.get("currency", "")).upper() == target:
+                try:
+                    return float(item.get("avg_buy_price", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    return 0.0
+        return 0.0
+
+    def get_amount(self, ticker: str = "KRW") -> float:
+        """특정 통화의 매수금액(평균매수가 x 보유수량) 조회 (pyupbit.get_amount 호환).
+
+        ``ticker``가 ``"ALL"``이면 원화 제외 전 종목 합계를 반환한다.
+        잠금(locked) 수량은 포함한다.
+        """
+        code = str(ticker or "KRW").upper().replace("KRW-", "")
+        total = 0.0
+        for item in self.get_balances():
+            currency = str(item.get("currency", "")).upper()
+            if currency == "KRW":
+                continue
+            try:
+                avg = float(item.get("avg_buy_price", 0.0) or 0.0)
+                balance = float(item.get("balance", 0.0) or 0.0)
+                locked = float(item.get("locked", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if code == "ALL" or currency == code:
+                total += avg * (balance + locked)
+                if currency == code:
+                    break
+        return total
+
+    def get_balance_t(self, currency: str = "KRW") -> float:
+        """특정 통화의 총 잔고(balance + locked) 조회 (pyupbit.get_balance_t 호환)."""
+        target = str(currency or "KRW").upper().replace("KRW-", "")
+        for item in self.get_balances():
+            if str(item.get("currency", "")).upper() == target:
+                try:
+                    balance = float(item.get("balance", 0.0) or 0.0)
+                    locked = float(item.get("locked", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    return 0.0
+                return balance + locked
+        return 0.0
+
     def get_chance(self, ticker_or_market: str) -> Optional[Dict[str, Any]]:
         """GET /v1/orders/chance?market={market} - 주문 가능 정보 및 수수료 조회."""
         market = str(ticker_or_market or "").strip()

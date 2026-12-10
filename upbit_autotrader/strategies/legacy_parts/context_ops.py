@@ -5,6 +5,7 @@ from typing import Any, Tuple, cast
 # Runtime bindings injected by legacy_strategy facade
 Config = cast(Any, None)
 pd = cast(Any, None)
+# 정상 경로는 bind_runtime 주입이며, 단독 import 상태에서는 None이다.
 pyupbit = cast(Any, None)
 datetime = cast(Any, None)
 time = cast(Any, None)
