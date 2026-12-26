@@ -53,6 +53,71 @@ except ImportError:
 
 
 
+def _timestamped_report_name(prefix, ext="html"):
+    # ISSUE-012: 고정 리포트명이 이전 결과를 조용히 덮어쓰지 않게 타임스탬프명을 쓴다.
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    return f"{prefix}_{stamp}.{ext}"
+
+
+def _write_history_csv(filename, rows):
+    """거래 기록 CSV를 원자 저장한다. 실패하면 기존 파일을 그대로 둔다."""
+    import csv
+    import io
+
+    from upbit_autotrader.services.atomic_file import write_text_atomic
+
+    base_fields = ['timestamp', 'ticker', 'type', 'price', 'quantity', 'amount', 'profit', 'reason']
+    extra_fields = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        for key in row.keys():
+            if key not in base_fields and key not in extra_fields:
+                extra_fields.append(key)
+    fieldnames = base_fields + extra_fields
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows or [])
+    return bool(write_text_atomic(filename, buf.getvalue()))
+
+
+def _resolve_backtest_params(host):
+    """백테스트 실행 파라미터를 UI 설정에서 읽는다. 위젯이 없으면 기본값을 쓴다.
+
+    (초기 자본, 왕복 수수료율[수수료+슬리피지], 캔들 interval) 순으로 반환한다.
+    """
+    initial_capital = float(getattr(Config, "DEFAULT_PAPER_SEED_KRW", 10_000_000) or 10_000_000)
+    seed_spin = getattr(host, "spin_paper_seed_krw", None)
+    if seed_spin is not None and hasattr(seed_spin, "value"):
+        try:
+            initial_capital = max(100000.0, float(seed_spin.value() or 0.0))
+        except (TypeError, ValueError):
+            pass
+    fee_bps = float(getattr(Config, "DEFAULT_PAPER_FEE_BPS", 5.0) or 0.0)
+    slip_bps = float(getattr(Config, "DEFAULT_PAPER_SLIPPAGE_BPS", 5.0) or 0.0)
+    fee_spin = getattr(host, "spin_paper_fee_bps", None)
+    if fee_spin is not None and hasattr(fee_spin, "value"):
+        try:
+            fee_bps = max(0.0, float(fee_spin.value()))
+        except (TypeError, ValueError):
+            pass
+    slip_spin = getattr(host, "spin_paper_slippage_bps", None)
+    if slip_spin is not None and hasattr(slip_spin, "value"):
+        try:
+            slip_bps = max(0.0, float(slip_spin.value()))
+        except (TypeError, ValueError):
+            pass
+    interval = "day"
+    candle_combo = getattr(host, "combo_candle", None)
+    if candle_combo is not None and hasattr(candle_combo, "currentText"):
+        try:
+            interval = Config.CANDLE_INTERVALS.get(str(candle_combo.currentText()), "day")
+        except Exception:
+            interval = "day"
+    return initial_capital, (fee_bps + slip_bps) / 10000.0, interval
+
+
 def _merge_transfers(deposits, withdraws):
     """입금/출금 목록을 시간 내림차순으로 병합 (읽기 전용 표시용)."""
     merged = []
@@ -312,20 +377,8 @@ class TraderHistoryController(ControllerTypeBase):
         
         filename = f"trade_history_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
         try:
-            import csv
-            base_fields = ['timestamp', 'ticker', 'type', 'price', 'quantity', 'amount', 'profit', 'reason']
-            extra_fields = []
-            for row in self.trade_history:
-                if not isinstance(row, dict):
-                    continue
-                for key in row.keys():
-                    if key not in base_fields and key not in extra_fields:
-                        extra_fields.append(key)
-            fieldnames = base_fields + extra_fields
-            with open(filename, 'w', newline='', encoding='utf-8-sig') as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(self.trade_history)
+            if not _write_history_csv(filename, self.trade_history):
+                raise OSError(f"원자 저장 실패: {filename}")
             _notify_or_fallback(self, "success", "완료", f"거래 기록이 {filename}에 저장되었습니다.", fallback=lambda: QMessageBox.information(self, "완료", f"거래 기록이 {filename}에 저장되었습니다."))
             self.log(f"💾 거래 기록 내보내기: {filename}")
         except Exception as e:
@@ -339,7 +392,7 @@ class TraderHistoryController(ControllerTypeBase):
                 return
             
             analytics = UpbitTradingAnalytics(Config.TRADE_HISTORY_FILE)
-            output_path = "analytics_report.html"
+            output_path = _timestamped_report_name("analytics_report")
             analytics.generate_report_html(output_path)
             
             self.log(f"📊 거래 분석 리포트 생성: {output_path}")
@@ -398,16 +451,20 @@ class TraderHistoryController(ControllerTypeBase):
                     strategy_params = dict(strategy_meta.get("params", {}))
                     strategy_label = strategy_meta.get("name", selected_key)
             
-            engine = UpbitBacktestEngine(initial_capital=10_000_000)
+            # 백테스트 고정 파라미터를 UI 설정과 연동한다. 위젯이 없으면 기본값을 쓴다.
+            initial_capital, commission, interval = _resolve_backtest_params(self)
+
+            engine = UpbitBacktestEngine(initial_capital=initial_capital)
             result = engine.run_backtest(
                 ticker,
                 strategy_func,
-                interval="day",
+                interval=interval,
                 count=200,
+                commission=commission,
                 strategy_params=strategy_params,
             )
-            
-            output_path = "backtest_report.html"
+
+            output_path = _timestamped_report_name("backtest_report")
             engine.generate_report(result, output_path)
             
             self.log(f"🧪 [{strategy_label}] 백테스트 완료: 수익률 {result.total_return:.2f}%, 승률 {result.win_rate:.1f}%")
@@ -425,22 +482,10 @@ class TraderHistoryController(ControllerTypeBase):
                 return
             
             filename = f"trade_history_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-            
-            import csv
-            base_fields = ['timestamp', 'ticker', 'type', 'price', 'quantity', 'amount', 'profit', 'reason']
-            extra_fields = []
-            for row in self.trade_history:
-                if not isinstance(row, dict):
-                    continue
-                for key in row.keys():
-                    if key not in base_fields and key not in extra_fields:
-                        extra_fields.append(key)
-            fieldnames = base_fields + extra_fields
-            with open(filename, 'w', newline='', encoding='utf-8-sig') as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(self.trade_history)
-            
+
+            if not _write_history_csv(filename, self.trade_history):
+                raise OSError(f"원자 저장 실패: {filename}")
+
             self.log(f"💾 거래 내역 내보내기: {filename}")
             folder = os.path.dirname(os.path.abspath(filename)) or '.'
             if not open_local_path(folder):

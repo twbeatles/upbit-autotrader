@@ -80,7 +80,7 @@ def test_handle_ws_order_event_transitions_pending():
     dirty_calls = []
     trader = types.SimpleNamespace(
         order_service=svc,
-        _transition_pending=lambda t, s, reason="": transitions.append((t, s, reason)),
+        _transition_pending=lambda t, s, reason="", **kwargs: transitions.append((t, s, reason)),
         _mark_reconciliation_dirty=lambda: dirty_calls.append(True),
     )
 
@@ -106,7 +106,7 @@ def test_handle_ws_order_event_prevented_marks_dirty_only():
     dirty_calls = []
     trader = types.SimpleNamespace(
         order_service=svc,
-        _transition_pending=lambda t, s, reason="": transitions.append((t, s, reason)),
+        _transition_pending=lambda t, s, reason="", **kwargs: transitions.append((t, s, reason)),
         _mark_reconciliation_dirty=lambda: dirty_calls.append(True),
     )
 

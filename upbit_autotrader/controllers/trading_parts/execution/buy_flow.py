@@ -39,8 +39,8 @@ def execute_buy(self, ticker, curr_price):
     if not self.upbit and not self._is_paper_mode():
         return
     self._ensure_order_stability_state()
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="BUY"):
+        pending = self.order_service.get_pending(ticker, side="BUY")
         self.log(f"[{ticker}] 중복 주문 방지: {pending['side']} 주문 대기 중")
         return
 
@@ -179,6 +179,7 @@ def execute_buy(self, ticker, curr_price):
             if hasattr(self.order_service, "update_pending"):
                 self.order_service.update_pending(
                     ticker,
+                    side="BUY",
                     execution_mode=str(info.get("last_execution_mode_actual", execution_plan.mode)),
                     execution_mode_requested=str(info.get("last_execution_mode_requested", self._execution_mode())),
                     execution_mode_actual=str(info.get("last_execution_mode_actual", execution_plan.mode)),
@@ -203,7 +204,7 @@ def execute_buy(self, ticker, curr_price):
             self._release_reserved_krw(ticker)
             self.log(f"[ERROR] 매수 주문 실패: {err_msg} / {result}")
     except Exception as e:
-        self.order_service.clear_pending(ticker)
+        self.order_service.clear_pending(ticker, side="BUY")
         self._release_reserved_krw(ticker)
         self.log(f"[ERROR] 매수 주문 실패: {e}")
         self.logger.error(f"매수 주문 실패 ({ticker}): {e}")
@@ -214,7 +215,7 @@ def check_buy_execution(self, ticker, uuid, retry_count=0, session_id=None):
     MAX_RETRIES = 30
     if hasattr(self, "_ensure_order_stability_state"):
         self._ensure_order_stability_state()
-    pending = self.order_service.get_pending(ticker)
+    pending = self.order_service.get_pending(ticker, side="BUY")
     if not pending or (pending and str(pending.get("uuid")) != str(uuid)):
         return
     clear_pending_if_uuid = getattr(self.order_service, "clear_pending_if_uuid", None)
@@ -234,11 +235,12 @@ def check_buy_execution(self, ticker, uuid, retry_count=0, session_id=None):
         if pending and hasattr(self.order_service, "update_pending"):
             self.order_service.update_pending(
                 ticker,
+                side="BUY",
                 last_checked_at=datetime.datetime.now(),
                 retry_count=int(pending.get("retry_count", 0) or 0) + 1,
             )
             if callable(transition_pending):
-                transition_pending(ticker, "wait", reason="buy_execution_poll")
+                transition_pending(ticker, "wait", reason="buy_execution_poll", side="BUY")
 
         if session_id is not None and session_id != getattr(self, "_active_session_id", 0):
             if state in ("done", "cancel") and callable(handle_session_mismatch):
@@ -255,7 +257,7 @@ def check_buy_execution(self, ticker, uuid, retry_count=0, session_id=None):
         if terminal_with_fill:
             if callable(transition_pending):
                 reason = "buy_execution_done" if state == "done" else "buy_execution_cancel_with_fill"
-                transition_pending(ticker, "done", reason=reason, metadata={"raw_state": state})
+                transition_pending(ticker, "done", reason=reason, metadata={"raw_state": state}, side="BUY")
             info = self.universe.get(ticker)
             execution_mode = str((pending or {}).get("execution_mode", "single_market") or "single_market")
             expected_slippage_bps = float((pending or {}).get("expected_slippage_bps", 0.0) or 0.0)
@@ -380,7 +382,7 @@ def check_buy_execution(self, ticker, uuid, retry_count=0, session_id=None):
                 schedule_twap(ticker)
         elif state == "cancel":
             if callable(transition_pending):
-                transition_pending(ticker, "cancel", reason="buy_execution_cancel")
+                transition_pending(ticker, "cancel", reason="buy_execution_cancel", side="BUY")
             info = self.universe.get(ticker)
             if info:
                 info["state"] = "감시중"

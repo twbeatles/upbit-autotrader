@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import QTableWidgetItem
+from typing import Any
 
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui.formatting import format_price
@@ -124,13 +125,58 @@ def _calculate_current_equity(self, account_wide_positions=None):
     }
 
 
+# 주문 직전 잔고 재조회 TTL(초): 폴링 사이 겹친 예약이 캐시 잔고를 초과하지 않게 한다.
+_BALANCE_REFRESH_TTL_SEC = 5.0
+
+
+def _refresh_cached_balance(self, max_age_sec=_BALANCE_REFRESH_TTL_SEC):
+    """주문 직전 1회성 잔고 재조회(짧은 TTL 캐시, ISSUE-008)."""
+    self._ensure_order_stability_state()
+    import time as _time
+
+    now_ts = float(_time.time())
+    last_ts = float(getattr(self, "_balance_last_refresh_ts", 0.0) or 0.0)
+    if (now_ts - last_ts) < float(max_age_sec or 0.0):
+        return
+    self._balance_last_refresh_ts = now_ts
+    getter: Any = getattr(self, "_api_get_balance", None)
+    if not callable(getter):
+        return
+    try:
+        fresh: Any = getter("KRW")
+    except Exception:
+        return
+    if fresh is None:
+        return
+    try:
+        self.balance = float(fresh)
+    except (TypeError, ValueError):
+        return
+    label = getattr(self, "lbl_balance", None)
+    if label is not None and hasattr(label, "setText"):
+        try:
+            is_paper = bool(callable(getattr(self, "_is_paper_mode", None)) and self._is_paper_mode())
+            paper_tag = " [PAPER]" if is_paper else ""
+            label.setText(f"주문가능금액: {self.balance:,.0f} 원{paper_tag}")
+        except Exception:
+            pass
+
+
 def _reserve_krw_for_buy(self, ticker, amount, session_id=0):
     self._ensure_order_stability_state()
     amount = float(amount or 0.0)
     if amount <= 0:
         return False
+    # 같은 종목 예약이 이미 있으면 덮어쓰지 않고 거부한다(ISSUE-008):
+    # 방향별 단일 pending 슬롯과 1:1로 대응시켜 과다예약을 막는다.
     existing = float(self._reserved_krw_by_ticker.get(ticker, 0.0) or 0.0)
-    available = _get_available_krw(self) + existing
+    if existing > 0:
+        return False
+    try:
+        _refresh_cached_balance(self)
+    except Exception:
+        pass
+    available = _get_available_krw(self)
     if amount > (available + 1e-8):
         return False
     self._reserved_krw_by_ticker[ticker] = amount
@@ -151,8 +197,19 @@ def _sync_reserved_with_pending(self):
     if not hasattr(self, "order_service"):
         self._reserved_krw_by_ticker.clear()
         return
-    if hasattr(self.order_service, "list_pending"):
-        pending_tickers = set(self.order_service.list_pending().keys())
+    base_of: Any = getattr(getattr(self, "order_service", None), "base_ticker", None)
+    tickers_of: Any = getattr(getattr(self, "order_service", None), "pending_base_tickers", None)
+    if callable(tickers_of):
+        try:
+            tickers_result: Any = tickers_of()
+            pending_tickers = set(tickers_result)
+        except Exception:
+            pending_tickers = set()
+    elif hasattr(self.order_service, "list_pending"):
+        pending_tickers = {
+            base_of(k) if callable(base_of) else str(k).split("::")[0]
+            for k in self.order_service.list_pending().keys()
+        }
     else:
         pending_tickers = set(getattr(self, "pending_orders", {}).keys())
     for ticker in list(self._reserved_krw_by_ticker.keys()):

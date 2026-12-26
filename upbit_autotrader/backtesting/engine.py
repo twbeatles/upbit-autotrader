@@ -43,6 +43,9 @@ class UpbitBacktestEngine:
         self.positions: Dict[str, Trade] = {}
         self.trades: List[Trade] = []
         self.equity_curve: List[float] = []
+        self.last_commission: float = 0.0005
+        self.last_interval: str = "day"
+        self.last_count: int = 200
         # None이면 default_ohlcv_fetcher 사용. 테스트·네이티브 전환 시 주입한다.
         self._ohlcv_fetcher = ohlcv_fetcher
 
@@ -109,7 +112,10 @@ class UpbitBacktestEngine:
             BacktestResult
         """
         self.reset()
-        
+        self.last_commission = float(commission or 0.0)
+        self.last_interval = str(interval or "day")
+        self.last_count = int(count or 0)
+
         df = self.get_historical_data(ticker, interval, count, ohlcv_fetcher=ohlcv_fetcher)
         if df.empty:
             return BacktestResult(
@@ -316,6 +322,13 @@ class UpbitBacktestEngine:
             </div>
         </div>
         
+        <div class="card">
+            <h2>⚠️ 백테스트 가정</h2>
+            <p>신호 발생 시 자본의 90%를 단일 종목에 전량 매수하고, 실전의 비중·리스크예산·켈리·드로우다운 분할은 반영하지 않는다.
+            수수료율 {self.last_commission:.4%}·캔들 {self.last_interval} {self.last_count}개를 적용했다.
+            결과는 전략 비교용 참고치이며 실전 수익을 보장하지 않는다.</p>
+        </div>
+
         <div class="card">
             <h2>📋 거래 내역</h2>
             <table>

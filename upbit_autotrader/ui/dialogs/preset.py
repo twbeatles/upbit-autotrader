@@ -181,6 +181,22 @@ class PresetManagerDialog(QDialog):
         if self.parent() is None:
             notify_or_fallback(self, kind, title, message, fallback=modal_fallback)
 
+    @staticmethod
+    def _preset_content_equal(stored: Dict[str, Any], current_values: Dict[str, Any]) -> bool:
+        """이름·설명 메타를 제외하고 실제 설정값만 비교한다."""
+        body = {k: v for k, v in stored.items() if k not in ("name", "description")}
+        return bool(body) and body == dict(current_values or {})
+
+    def _unique_preset_key(self, name: str) -> str:
+        """대소문자·공백이 다른 이름의 충돌 시 덮어쓰지 않고 숫자 접미사를 붙인다."""
+        base_key = "custom_" + re.sub(r"\s+", "_", name.lower())[:48]
+        key = base_key
+        suffix = 2
+        while key in self.presets and not self._preset_content_equal(self.presets[key], self.current_values):
+            key = f"{base_key}_{suffix}"
+            suffix += 1
+        return key
+
     def save_current_preset(self) -> None:
         name = self.input_name.text().strip()
         if not name:
@@ -190,7 +206,7 @@ class PresetManagerDialog(QDialog):
             )
             return
 
-        key = "custom_" + re.sub(r"\s+", "_", name.lower())
+        key = self._unique_preset_key(name)
         if key in Config.DEFAULT_PRESETS:
             self._feedback(
                 "warning", "알림", "기본 프리셋과 겹치는 이름입니다. 다른 이름을 입력하세요.",

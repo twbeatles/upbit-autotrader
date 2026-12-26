@@ -29,6 +29,8 @@ class StrategyConfig:
     use_volatility_targeting: bool = True
     use_regime_filter: bool = True
     use_drawdown_guard: bool = True
+    exit_rsi_threshold: float = 55.0
+    exit_zscore_threshold: float = -0.3
 
 
 class StrategyEngine:
@@ -40,7 +42,7 @@ class StrategyEngine:
             return StrategySignal("legacy", "HOLD", 0.0, ["전략 엔진 비활성"])
 
         if config.use_regime_filter and not self._pass_regime_filter(ticker, snapshot):
-            return StrategySignal("regime_filter", "HOLD", 0.0, ["레짐 필터 미통과"])
+            return StrategySignal("regime_filter", "HOLD", 0.0, ["ADX 레짐 필터 미통과"])
 
         if config.use_drawdown_guard and not self._pass_drawdown_guard():
             return StrategySignal("drawdown_guard", "HOLD", 0.0, ["손실 가드 발동"])
@@ -49,7 +51,7 @@ class StrategyEngine:
             return self._evaluate_ensemble_entry(ticker, price, info, snapshot, config)
 
         signal = self._evaluate_single_entry(config.single_strategy, price, info, snapshot)
-        signal.action = "BUY" if signal.score >= 50 else "HOLD"
+        signal.action = "BUY" if signal.score >= float(config.ensemble_threshold) else "HOLD"
         return signal
 
     def evaluate_exit(self, ticker: str, price: float, info: Dict[str, Any], snapshot: Dict[str, Any], config: StrategyConfig) -> StrategySignal:
@@ -58,7 +60,7 @@ class StrategyEngine:
 
         strategies = [config.single_strategy] if config.mode == "single" else list(config.active_strategies)
         for sid in strategies:
-            action, reason = self._check_exit_signal(sid, price, info, snapshot)
+            action, reason = self._check_exit_signal(sid, price, info, snapshot, config)
             if action == "SELL":
                 return StrategySignal(sid, "SELL", 100.0, [reason])
 
@@ -171,11 +173,13 @@ class StrategyEngine:
         action = "BUY" if score >= 50.0 else "HOLD"
         return StrategySignal(sid, action, float(score), reasons)
 
-    def _check_exit_signal(self, strategy_id: str, price: float, info: Dict[str, Any], snapshot: Dict[str, Any]) -> Tuple[str, str]:
+    def _check_exit_signal(self, strategy_id: str, price: float, info: Dict[str, Any], snapshot: Dict[str, Any], config: StrategyConfig | None = None) -> Tuple[str, str]:
         sid = str(strategy_id or "")
+        exit_rsi = float(config.exit_rsi_threshold) if config is not None else 55.0
+        exit_zscore = float(config.exit_zscore_threshold) if config is not None else -0.3
         if sid == "rsi_reversion":
             rsi = float(snapshot.get("rsi", 50.0) or 50.0)
-            if rsi >= 55:
+            if rsi >= exit_rsi:
                 return "SELL", "RSI 평균회귀 청산"
         elif sid == "bollinger_reversion":
             bb_middle = float(snapshot.get("bb_middle", 0.0) or 0.0)
@@ -183,7 +187,7 @@ class StrategyEngine:
                 return "SELL", "BB 중단 복귀 청산"
         elif sid == "zscore_reversion":
             z = float(snapshot.get("zscore", 0.0) or 0.0)
-            if z >= -0.3:
+            if z >= exit_zscore:
                 return "SELL", "z-score 정상화 청산"
         elif sid in {"volatility_breakout", "donchian_breakout", "ema_cross_trend", "time_series_momentum"}:
             ma5 = float(info.get("ma5", 0.0) or 0.0)
@@ -207,10 +211,14 @@ class StrategyEngine:
     def _pass_drawdown_guard(self) -> bool:
         drawdown_widget = getattr(self.trader, "spin_drawdown_guard", None)
         max_daily_loss = float(drawdown_widget.value()) if drawdown_widget is not None and hasattr(drawdown_widget, "value") else 5.0
-        initial = float(getattr(self.trader, "initial_balance", 0.0) or 0.0)
+        # 자정 equity를 우선하고, 없으면 로그인 시점 잔고로 폴백한다.
+        # (initial_balance은 호환용 스냅샷이라 장시간 운용 시 분모가 틀어진다.)
+        base = float(getattr(self.trader, "daily_start_equity_krw", 0.0) or 0.0)
+        if base <= 0:
+            base = float(getattr(self.trader, "initial_balance", 0.0) or 0.0)
         pnl = float(getattr(self.trader, "total_realized_profit", 0.0) or 0.0)
-        if initial > 0:
-            loss_rate = (pnl / initial) * 100.0
+        if base > 0:
+            loss_rate = (pnl / base) * 100.0
             if loss_rate <= -abs(max_daily_loss):
                 return False
 

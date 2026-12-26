@@ -288,6 +288,62 @@ def _confirm_message(symbol: str, side: str, kind: str, amount: float, paper: bo
     return f"거래 모드: {mode}\n종목: {symbol}\n주문: {kind} {SIDE_LABELS[side]}\n{size}"
 
 
+def _ticket_ref_price(self, symbol: str) -> float:
+    """매도 추정가용 현재가: universe → _resolve_market_price 순으로 조회."""
+    universe = getattr(self, "universe", None)
+    if isinstance(universe, dict):
+        info = universe.get(symbol)
+        if isinstance(info, dict):
+            try:
+                current = float(info.get("current", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                current = 0.0
+            if current > 0:
+                return current
+    resolver = getattr(self, "_resolve_market_price", None)
+    if callable(resolver):
+        try:
+            resolved: Any = resolver(symbol)
+            return max(0.0, float(resolved or 0.0))
+        except Exception:
+            return 0.0
+    return 0.0
+
+
+def _validate_ticket_order_request(self, symbol: str, side: str, amount: float, status) -> bool:
+    """티켓/행 퀵버튼 공통 orders/chance 사전검증(ISSUE-001).
+
+    매수는 ``notional_krw=amount``, 매도는 ``qty=amount, ref_price=현재가``로
+    자동매매와 같은 validator를 호출한다. paper 모드·validator 미보유 호스트는
+    기존처럼 통과시킨다.
+    """
+    validator = getattr(self, "_validate_live_order_request", None)
+    if not callable(validator):
+        return True
+    try:
+        if str(side or "").upper() == "BUY":
+            validated: Any = validator(symbol, "BUY", notional_krw=float(amount or 0.0))
+        else:
+            ref_price = _ticket_ref_price(self, symbol)
+            validated = validator(symbol, "SELL", qty=float(amount or 0.0), ref_price=ref_price)
+        ok, err, _chance = validated
+    except Exception as exc:
+        if status is not None:
+            status.setText(f"주문 검증 실패: {exc}")
+        return False
+    if not ok:
+        if status is not None:
+            status.setText(f"주문 검증 실패: {err}")
+        log = getattr(self, "log", None)
+        if callable(log):
+            try:
+                log(f"[WARN] 티켓 주문 사전검증 실패: {err}")
+            except Exception:
+                pass
+        return False
+    return True
+
+
 def _confirm_order(self, symbol: str, side: str, kind: str, amount: float) -> bool:
     is_paper = bool(callable(getattr(self, "_is_paper_mode", None)) and self._is_paper_mode())
     box = QMessageBox(self) if hasattr(self, "mapToGlobal") else QMessageBox()
@@ -321,6 +377,8 @@ def submit_ticket_order(self, side: str) -> bool:
             return False
         if status is not None:
             status.setText("지정가 티켓 주문은 미지원입니다. 시장가/최유리를 이용하세요.")
+        return False
+    if not _validate_ticket_order_request(self, symbol, side, amount, status):
         return False
     if _needs_confirm(self) and not _confirm_order(self, symbol, side, kind, amount):
         if status is not None:

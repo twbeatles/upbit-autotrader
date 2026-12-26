@@ -173,9 +173,13 @@ class PriceUpdateThread(QThread):
     def stop(self):
         self.is_running = False
         self._stop_event.set()
-        if self._ws_client is not None:
-            try:
-                self._ws_client.stop()
-            except Exception:
-                pass
+        # ISSUE-010: 지표 전용 2번째 연결도 함께 닫는다. run() 말미 정리에만
+        # 맡기면 재시작 대기 중 좀비 소켓이 남아 연결 수 제한을 갉아먹는다.
+        for client_attr in ("_ws_client", "_ws_info_client"):
+            client = getattr(self, client_attr, None)
+            if client is not None:
+                try:
+                    client.stop()
+                except Exception:
+                    pass
 

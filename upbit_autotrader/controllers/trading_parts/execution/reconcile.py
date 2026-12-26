@@ -83,9 +83,10 @@ def _resolve_timeout_pending(self, ticker, pending, reason):
     safe_get_order = getattr(self, "_safe_get_order", None)
     clear_pending_if_uuid = getattr(getattr(self, "order_service", None), "clear_pending_if_uuid", None)
     clear_pending = getattr(getattr(self, "order_service", None), "clear_pending", None)
+    slot_side = self.order_service.side_group(side) if hasattr(self.order_service, "side_group") else side
 
     if callable(transition_pending):
-        transition_pending(ticker, "timeout", reason=reason, metadata={"uuid": uuid, "side": side})
+        transition_pending(ticker, "timeout", reason=reason, metadata={"uuid": uuid, "side": side}, side=slot_side)
     if callable(ops_alert):
         ops_alert(
             level="warning",
@@ -100,7 +101,7 @@ def _resolve_timeout_pending(self, ticker, pending, reason):
     state = str((order or {}).get("state", "")).lower()
     if state in ("done", "cancel"):
         if callable(transition_pending):
-            transition_pending(ticker, state, reason="timeout_requery_terminal", metadata={"uuid": uuid})
+            transition_pending(ticker, state, reason="timeout_requery_terminal", metadata={"uuid": uuid}, side=slot_side)
         _reconcile_terminal_pending(self, ticker, pending)
         return True
     if callable(register_manual_review):
@@ -125,7 +126,18 @@ def _reconcile_pending_orders(self, force=False):
         pending_items = self.order_service.list_pending().items()
     else:
         pending_items = getattr(self, "pending_orders", {}).items()
-    for ticker, pending in list(pending_items):
+    for slot_key, pending in list(pending_items):
+        ticker = str((pending or {}).get("ticker") or "")
+        if not ticker and hasattr(self.order_service, "base_ticker"):
+            ticker = str(self.order_service.base_ticker(slot_key))
+        elif not ticker:
+            ticker = str(slot_key).split("::")[0]
+        slot_side = str((pending or {}).get("side_group") or (pending or {}).get("side") or "")
+        if hasattr(self.order_service, "side_group"):
+            try:
+                slot_side = self.order_service.side_group(slot_side)
+            except Exception:
+                pass
         uuid = pending.get("uuid")
         requested_at = pending.get("requested_at")
         if not isinstance(requested_at, datetime.datetime):
@@ -133,28 +145,55 @@ def _reconcile_pending_orders(self, force=False):
         age_sec = max(0.0, (now - requested_at).total_seconds())
         order = self._safe_get_order(uuid)
         prev_retry = int((pending or {}).get("retry_count", 0) or 0)
-        self.order_service.update_pending(ticker, last_checked_at=now, retry_count=prev_retry + 1)
+        self.order_service.update_pending(ticker, side=slot_side, last_checked_at=now, retry_count=prev_retry + 1)
         if not order:
             missing_order_count = int((pending or {}).get("missing_order_count", 0) or 0) + 1
-            self.order_service.update_pending(ticker, missing_order_count=missing_order_count)
+            self.order_service.update_pending(ticker, side=slot_side, missing_order_count=missing_order_count)
             min_retry_threshold = max(3, int(getattr(Config, "API_MAX_RETRIES", 3)))
             should_escalate = age_sec >= stale_timeout and (force or missing_order_count >= min_retry_threshold)
             if should_escalate:
-                latest_pending = self.order_service.get_pending(ticker) or pending
+                latest_pending = self.order_service.get_pending(ticker, side=slot_side) or pending
                 _resolve_timeout_pending(self, ticker=ticker, pending=latest_pending, reason="reconcile_missing_exchange_state")
             continue
-        self.order_service.update_pending(ticker, missing_order_count=0)
+        self.order_service.update_pending(ticker, side=slot_side, missing_order_count=0)
         state = str(order.get("state", "")).lower()
         if state in ("wait",):
-            self._transition_pending(ticker, "wait", reason="reconcile_wait", metadata={"age_sec": age_sec})
+            self._transition_pending(ticker, "wait", reason="reconcile_wait", metadata={"age_sec": age_sec}, side=slot_side)
             if force and age_sec >= stale_timeout:
                 _resolve_timeout_pending(self, ticker, pending, reason="force_reconcile_timeout")
             continue
         if state in ("done", "cancel"):
-            self._transition_pending(ticker, state, reason="reconcile_terminal", metadata={"age_sec": age_sec})
+            self._transition_pending(ticker, state, reason="reconcile_terminal", metadata={"age_sec": age_sec}, side=slot_side)
             _reconcile_terminal_pending(self, ticker, pending)
             continue
         if force and age_sec >= stale_timeout:
             _resolve_timeout_pending(self, ticker, pending, reason="reconcile_unknown_state_timeout")
+    _resume_restored_twap_plans(self)
     self._sync_reserved_with_pending()
     self._mark_reconciliation_dirty()
+
+
+def _resume_restored_twap_plans(self):
+    # ISSUE-007: 재시작 후 복원된 TWAP 잔여 계획은 BUY pending이 없을 때만
+    # 현 세션으로 이어받아 스케줄한다. 세션이 바뀌면 기존 slice 타이머의
+    # session_id가 어긋나 stall되므로 여기서 갱신한다.
+    plans = getattr(self, "_twap_buy_plans", None) or {}
+    if not plans or not bool(getattr(self, "is_running", False)):
+        return
+    schedule = getattr(self, "_schedule_next_twap_buy_slice", None)
+    if not callable(schedule):
+        return
+    active_session = int(getattr(self, "_active_session_id", 0) or 0)
+    has_pending = getattr(getattr(self, "order_service", None), "has_pending", None)
+    for ticker in list(plans.keys()):
+        try:
+            if callable(has_pending) and has_pending(ticker, side="BUY"):
+                continue
+            plan = plans.get(ticker)
+            if isinstance(plan, dict):
+                plan["session_id"] = active_session
+            if hasattr(self, "log"):
+                self.log(f"[{ticker}] TWAP 잔여 계획을 이어받아 재개합니다.")
+            schedule(ticker)
+        except Exception:
+            continue

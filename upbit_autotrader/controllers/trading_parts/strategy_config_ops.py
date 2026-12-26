@@ -343,6 +343,8 @@ def _get_strategy_runtime_config(self):
     )
     return StrategyConfig(
         enabled=bool(enabled),
+        exit_rsi_threshold=float(getattr(Config, "DEFAULT_EXIT_RSI_THRESHOLD", 55.0)),
+        exit_zscore_threshold=float(getattr(Config, "DEFAULT_EXIT_ZSCORE_THRESHOLD", -0.3)),
         mode=str(mode or Config.DEFAULT_STRATEGY_MODE),
         single_strategy=str(single_strategy or Config.DEFAULT_SINGLE_STRATEGY),
         entry_gate_policy=_get_engine_gate_policy(self),

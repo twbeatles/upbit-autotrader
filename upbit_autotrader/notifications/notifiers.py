@@ -49,26 +49,64 @@ class NotificationConfig:
 
 
 class DiscordNotifier:
-    """Discord 웹훅 알림"""
-    
+    """Discord 웹훅 알림 (GUI 스레드 차단을 막기 위해 큐+워커로 비동기 전송)"""
+
     def __init__(self, webhook_url: str):
         self.webhook_url = webhook_url
         self.enabled = bool(webhook_url)
-    
+        self._queue: queue.Queue = queue.Queue()
+        self._stop = False
+        self._thread: threading.Thread | None = None
+
+        if self.enabled:
+            self._thread = threading.Thread(target=self._worker, daemon=True, name="DiscordNotifyThread")
+            self._thread.start()
+
+    def _worker(self):
+        while not self._stop:
+            try:
+                item = self._queue.get(timeout=1)
+                if item is None:
+                    break
+
+                message, embed = item
+                try:
+                    if not requests:
+                        continue
+                    payload: Dict[str, Any] = {"content": message}
+                    if embed:
+                        payload["embeds"] = [embed]
+
+                    requests.post(self.webhook_url, json=payload, timeout=10)
+                except Exception as e:
+                    logging.warning(f"Discord 알림 실패: {e}")
+            except queue.Empty:
+                continue
+            except Exception as e:
+                logging.warning(f"Discord 알림 실패: {e}")
+
     def send(self, message: str, embed: Dict[str, Any] | None = None) -> bool:
+        """전송 큐에 적재한다. 반환값은 적재 성공 여부이며 실제 도달을 보장하지 않는다."""
         if not self.enabled or not requests:
             return False
-        
+
         try:
-            payload: Dict[str, Any] = {"content": message}
-            if embed:
-                payload["embeds"] = [embed]
-            
-            response = requests.post(self.webhook_url, json=payload, timeout=10)
-            return response.status_code in [200, 204]
+            self._queue.put((message, embed))
+            return True
         except Exception as e:
             logging.warning(f"Discord 알림 실패: {e}")
             return False
+
+    def stop(self):
+        """워커 스레드를 종료한다. 전송 중이어도 최대 2초만 대기한다."""
+        self._stop = True
+        try:
+            self._queue.put(None)
+        except Exception:
+            pass
+        thread = getattr(self, "_thread", None)
+        if thread is not None and thread.is_alive() and threading.current_thread() is not thread:
+            thread.join(timeout=2.0)
     
     def send_trade_alert(self, event_type: EventType, ticker: str, 
                         price: float, pnl: float = 0) -> bool:
@@ -144,9 +182,9 @@ class TelegramNotifier:
 
 
 class EmailNotifier:
-    """이메일 알림"""
-    
-    def __init__(self, smtp_server: str, smtp_port: int, 
+    """이메일 알림 (GUI 스레드 차단을 막기 위해 큐+워커로 비동기 전송)"""
+
+    def __init__(self, smtp_server: str, smtp_port: int,
                  username: str, password: str, to_emails: List[str]):
         self.smtp_server = smtp_server
         self.smtp_port = smtp_port
@@ -154,29 +192,64 @@ class EmailNotifier:
         self.password = password
         self.to_emails = to_emails
         self.enabled = bool(smtp_server and username and password and to_emails)
-    
+        self._queue: queue.Queue = queue.Queue()
+        self._stop = False
+        self._thread: threading.Thread | None = None
+
+        if self.enabled:
+            self._thread = threading.Thread(target=self._worker, daemon=True, name="EmailNotifyThread")
+            self._thread.start()
+
+    def _worker(self):
+        while not self._stop:
+            try:
+                item = self._queue.get(timeout=1)
+                if item is None:
+                    break
+
+                subject, body, html = item
+                try:
+                    msg = MIMEMultipart('alternative')
+                    msg['Subject'] = subject
+                    msg['From'] = self.username
+                    msg['To'] = ', '.join(self.to_emails)
+
+                    content_type = 'html' if html else 'plain'
+                    msg.attach(MIMEText(body, content_type, 'utf-8'))
+
+                    with smtplib.SMTP(self.smtp_server, self.smtp_port, timeout=10) as server:
+                        server.starttls()
+                        server.login(self.username, self.password)
+                        server.send_message(msg)
+                except Exception as e:
+                    logging.warning(f"이메일 전송 실패: {e}")
+            except queue.Empty:
+                continue
+            except Exception as e:
+                logging.warning(f"이메일 전송 실패: {e}")
+
     def send(self, subject: str, body: str, html: bool = False) -> bool:
+        """전송 큐에 적재한다. 반환값은 적재 성공 여부이며 실제 도달을 보장하지 않는다."""
         if not self.enabled:
             return False
-        
+
         try:
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = subject
-            msg['From'] = self.username
-            msg['To'] = ', '.join(self.to_emails)
-            
-            content_type = 'html' if html else 'plain'
-            msg.attach(MIMEText(body, content_type, 'utf-8'))
-            
-            with smtplib.SMTP(self.smtp_server, self.smtp_port) as server:
-                server.starttls()
-                server.login(self.username, self.password)
-                server.send_message(msg)
-            
+            self._queue.put((subject, body, html))
             return True
         except Exception as e:
             logging.warning(f"이메일 전송 실패: {e}")
             return False
+
+    def stop(self):
+        """워커 스레드를 종료한다. 전송 중이어도 최대 2초만 대기한다."""
+        self._stop = True
+        try:
+            self._queue.put(None)
+        except Exception:
+            pass
+        thread = getattr(self, "_thread", None)
+        if thread is not None and thread.is_alive() and threading.current_thread() is not thread:
+            thread.join(timeout=2.0)
 
 
 class UpbitNotificationManager:
@@ -188,26 +261,36 @@ class UpbitNotificationManager:
         self.email: Optional[EmailNotifier] = None
         self.event_filters: Dict[str, List[EventType]] = {}
     
-    def configure_discord(self, webhook_url: str, 
+    @staticmethod
+    def _replace_notifier(old: Any, new: Any) -> Any:
+        """이전 인스턴스의 워커 스레드를 정리한 뒤 교체한다."""
+        if old is not None and old is not new and hasattr(old, "stop"):
+            try:
+                old.stop()
+            except Exception:
+                pass
+        return new
+
+    def configure_discord(self, webhook_url: str,
                          events: List[EventType] | None = None):
         """Discord 설정"""
-        self.discord = DiscordNotifier(webhook_url)
+        self.discord = self._replace_notifier(self.discord, DiscordNotifier(webhook_url))
         if events:
             self.event_filters['discord'] = events
-    
+
     def configure_telegram(self, bot_token: str, chat_id: str,
                           events: List[EventType] | None = None):
         """텔레그램 설정"""
-        self.telegram = TelegramNotifier(bot_token, chat_id)
+        self.telegram = self._replace_notifier(self.telegram, TelegramNotifier(bot_token, chat_id))
         if events:
             self.event_filters['telegram'] = events
-    
+
     def configure_email(self, smtp_server: str, smtp_port: int,
                        username: str, password: str, to_emails: List[str],
                        events: List[EventType] | None = None):
         """이메일 설정"""
-        self.email = EmailNotifier(smtp_server, smtp_port, 
-                                   username, password, to_emails)
+        self.email = self._replace_notifier(
+            self.email, EmailNotifier(smtp_server, smtp_port, username, password, to_emails))
         if events:
             self.event_filters['email'] = events
     
@@ -266,5 +349,10 @@ class UpbitNotificationManager:
     
     def stop(self):
         """알림 시스템 종료"""
-        if self.telegram:
-            self.telegram.stop()
+        for channel in ("discord", "telegram", "email"):
+            notifier = getattr(self, channel, None)
+            if notifier is not None and hasattr(notifier, "stop"):
+                try:
+                    notifier.stop()
+                except Exception:
+                    pass

@@ -67,7 +67,18 @@ def _get_market_regime_config(self):
             getattr(self, "chk_fail_closed_on_stale_market_regime", None),
             getattr(Config, "DEFAULT_FAIL_CLOSED_ON_STALE_MARKET_REGIME", False),
         ),
+        "fail_closed_stale_components": _parse_fail_closed_stale_components(self),
     }
+
+
+def _parse_fail_closed_stale_components(self):
+    # ISSUE-006: fail-closed 검사 대상을 설정으로 노출. 기본값은 기존 하드코딩과 동일.
+    default = str(getattr(Config, "DEFAULT_FAIL_CLOSED_STALE_COMPONENTS", "local_breadth,btc_trend_vol") or "")
+    widget = getattr(self, "input_fail_closed_stale_components", None)
+    raw = widget.text() if widget is not None and hasattr(widget, "text") else default
+    if not str(raw or "").strip():
+        raw = default
+    return {part.strip().lower() for part in str(raw).split(",") if part.strip()}
 
 
 def _get_market_regime_output(self):
@@ -114,10 +125,12 @@ def _apply_market_regime_filter(self, ticker):
     if not cfg["use_market_regime_filter"]:
         return True
     output = _get_market_regime_output(self)
-    stale = {str(v) for v in (getattr(output, "stale_components", []) or [])}
-    if cfg.get("fail_closed_on_stale_market_regime") and stale.intersection({"local_breadth", "btc_trend_vol"}):
+    stale = {str(v).strip().lower() for v in (getattr(output, "stale_components", []) or []) if str(v).strip()}
+    targets = set(cfg.get("fail_closed_stale_components") or {"local_breadth", "btc_trend_vol"})
+    hit = stale.intersection(targets)
+    if cfg.get("fail_closed_on_stale_market_regime") and hit:
         if hasattr(self, "log"):
-            self.log(f"[{ticker}] market regime stale 차단: {','.join(sorted(stale))}")
+            self.log(f"[{ticker}] market regime stale 차단: {','.join(sorted(hit))}")
         return False
     score = float(getattr(output, "market_regime_score", 50.0) or 50.0)
     threshold = float(cfg["market_regime_min_score"])

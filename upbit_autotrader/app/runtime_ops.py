@@ -28,10 +28,18 @@ def _create_price_thread(self):
 
 
 def _restart_price_thread(self, coins):
+    # ISSUE-010: 실행 중 QThread.start()는 경고만 남기고 끝나므로, stop+wait 후에도
+    # 살아 있으면 기존 스레드에 set_coins/start를 걸지 않고 다음 틱으로 미룬다.
     if hasattr(self, "price_thread") and self.price_thread is not None:
         if self.price_thread.isRunning():
             self.price_thread.stop()
             self.price_thread.wait(2000)
+        if self.price_thread.isRunning():
+            if hasattr(self, "log"):
+                self.log("[WARN] 가격 스레드가 종료되지 않아 재시작을 다음 틱으로 연기합니다.")
+            if hasattr(self, "logger"):
+                self.logger.warning("가격 스레드 재시작 연기: 기존 스레드가 아직 실행 중")
+            return False
         if self.price_thread.isFinished():
             _create_price_thread(self)
     else:
@@ -39,6 +47,8 @@ def _restart_price_thread(self, coins):
     if self.price_thread is not None:
         self.price_thread.set_coins(coins)
         self.price_thread.start()
+        return True
+    return False
 
 
 def _create_market_regime_thread(self):
@@ -100,6 +110,14 @@ def on_timer_tick(self):
                         self._ops_alert(level="info", message="가격 피드 스레드 재시작 시도", key="price_feed_restart", cooldown=10)
                     except Exception as e:
                         self._ops_alert(level="error", message=f"가격 피드 스레드 재시작 실패: {e}", key="price_feed_restart_error", cooldown=20)
+            # ISSUE-005: stale이 이어지는 동안 보유 종목은 REST 1회로 손절 조건만
+            # 평가한다. 신규 진입은 가격 콜백이 없어 자동으로 차단 유지된다.
+            evaluator = getattr(self, "_evaluate_stale_sell_only", None)
+            if callable(evaluator):
+                try:
+                    evaluator()
+                except Exception as e:
+                    self._ops_alert(level="error", message=f"stale 손절 평가 실패: {e}", key="stale_sell_only_error", cooldown=60)
 
 
 def _reset_daily_stats(self):

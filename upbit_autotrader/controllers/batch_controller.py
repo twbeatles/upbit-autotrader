@@ -8,6 +8,7 @@ from upbit_autotrader.controllers._type_support import ControllerTypeBase
 from upbit_autotrader.controllers.batch_parts import batch_ops as _batch_ops
 from upbit_autotrader.services.holdings_service import (
     get_account_holdings as get_account_holdings_v2,
+    get_paper_price_map,
 )
 
 try:
@@ -32,17 +33,7 @@ class TraderBatchController(ControllerTypeBase):
                 return []
             holdings_raw = svc.get_holdings()
             tickers = list(holdings_raw.keys())
-            prices_map = {}
-            if pyupbit is not None and tickers:
-                try:
-                    ticker_arg = tickers if len(tickers) > 1 else tickers[0]
-                    prices = cast(Any, pyupbit).get_current_price(ticker_arg)
-                    if isinstance(prices, dict):
-                        prices_map = prices
-                    elif len(tickers) == 1 and prices is not None:
-                        prices_map = {tickers[0]: prices}
-                except Exception:
-                    prices_map = {}
+            prices_map = get_paper_price_map(getattr(self, "upbit", None), tickers)
             holdings = []
             for ticker, h in holdings_raw.items():
                 qty = float(h.get("qty", 0.0) or 0.0)
@@ -135,7 +126,7 @@ class TraderBatchController(ControllerTypeBase):
     def _check_external_buy_execution(self, ticker, uuid, reason="외부매수", retry_count=0, session_id=None):
         """Universe 외부 코인 매수 체결 확인용"""
         MAX_RETRIES = 30
-        pending = self.order_service.get_pending(ticker)
+        pending = self.order_service.get_pending(ticker, side="BUY")
         if not pending:
             return
         if pending and str(pending.get("uuid")) != str(uuid):
@@ -148,11 +139,12 @@ class TraderBatchController(ControllerTypeBase):
                 if hasattr(self.order_service, "update_pending"):
                     self.order_service.update_pending(
                         ticker,
+                        side="BUY",
                         last_checked_at=now,
                         retry_count=int(pending.get("retry_count", 0) or 0) + 1,
                     )
                 if hasattr(self, "_transition_pending"):
-                    self._transition_pending(ticker, "wait", reason="external_buy_execution_poll")
+                    self._transition_pending(ticker, "wait", reason="external_buy_execution_poll", side="BUY")
 
             if session_id is not None and session_id != getattr(self, "_active_session_id", 0):
                 if state in ("done", "cancel"):
@@ -179,7 +171,7 @@ class TraderBatchController(ControllerTypeBase):
             if terminal_with_fill:
                 if hasattr(self, "_transition_pending"):
                     reason = "external_buy_execution_done" if state == "done" else "external_buy_execution_cancel_with_fill"
-                    self._transition_pending(ticker, "done", reason=reason, metadata={"raw_state": state})
+                    self._transition_pending(ticker, "done", reason=reason, metadata={"raw_state": state}, side="BUY")
                 if executed_volume > 0 and total_cost > 0:
                     suffix = " (취소 상태 잔여분 정리 후 체결 반영)" if state == "cancel" else ""
                     self.log(f"✅ [{ticker}] {reason} 체결 완료: {executed_volume:.8f} @ {avg_price:,.0f}원{suffix}")
@@ -197,7 +189,7 @@ class TraderBatchController(ControllerTypeBase):
                     self._release_reserved_krw(ticker)
             elif state == 'cancel':
                 if hasattr(self, "_transition_pending"):
-                    self._transition_pending(ticker, "cancel", reason="external_buy_execution_cancel")
+                    self._transition_pending(ticker, "cancel", reason="external_buy_execution_cancel", side="BUY")
                 if hasattr(self.order_service, "clear_pending_if_uuid"):
                     self.order_service.clear_pending_if_uuid(ticker, uuid)
                 else:
@@ -247,7 +239,7 @@ class TraderBatchController(ControllerTypeBase):
     def _check_external_sell_execution(self, ticker, uuid, reason="외부매도", context_label="외부 매도", retry_count=0, session_id=None):
         """Universe 외부 코인 매도 체결 확인용"""
         MAX_RETRIES = 30
-        pending = self.order_service.get_pending(ticker)
+        pending = self.order_service.get_pending(ticker, side="SELL")
         if not pending:
             return
         if pending and str(pending.get("uuid")) != str(uuid):
@@ -260,11 +252,12 @@ class TraderBatchController(ControllerTypeBase):
                 if hasattr(self.order_service, "update_pending"):
                     self.order_service.update_pending(
                         ticker,
+                        side="SELL",
                         last_checked_at=now,
                         retry_count=int(pending.get("retry_count", 0) or 0) + 1,
                     )
                 if hasattr(self, "_transition_pending"):
-                    self._transition_pending(ticker, "wait", reason="external_sell_execution_poll")
+                    self._transition_pending(ticker, "wait", reason="external_sell_execution_poll", side="SELL")
 
             if session_id is not None and session_id != getattr(self, "_active_session_id", 0):
                 if state in ("done", "cancel"):
@@ -289,7 +282,7 @@ class TraderBatchController(ControllerTypeBase):
             if terminal_with_fill:
                 if hasattr(self, "_transition_pending"):
                     reason_key = "external_sell_execution_done" if state == "done" else "external_sell_execution_cancel_with_fill"
-                    self._transition_pending(ticker, "done", reason=reason_key, metadata={"raw_state": state})
+                    self._transition_pending(ticker, "done", reason=reason_key, metadata={"raw_state": state}, side="SELL")
                 if executed_volume > 0 and avg_net_price > 0:
                     avg_buy_price = float((pending or {}).get("avg_buy_price", 0.0) or 0.0)
                     profit = 0.0
@@ -309,7 +302,7 @@ class TraderBatchController(ControllerTypeBase):
                     self.order_service.clear_pending(ticker)
             elif state == 'cancel':
                 if hasattr(self, "_transition_pending"):
-                    self._transition_pending(ticker, "cancel", reason="external_sell_execution_cancel")
+                    self._transition_pending(ticker, "cancel", reason="external_sell_execution_cancel", side="SELL")
                 if hasattr(self.order_service, "clear_pending_if_uuid"):
                     self.order_service.clear_pending_if_uuid(ticker, uuid)
                 else:

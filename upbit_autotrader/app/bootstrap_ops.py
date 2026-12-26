@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import logging.handlers
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
@@ -51,6 +52,10 @@ def bootstrap_trader(self):
     self._risk_snapshot_cache = {"ts": 0.0, "value": None}
     self._last_price_update_ts = 0.0
     self._price_feed_recovery_attempted = False
+    self._stale_sell_only_evaluated = False
+    # ISSUE-011: 실앱 시작 초기화는 네트워크 조회를 작업 스레드로 분리한다.
+    # 기본값(동기)은 테스트·호환용으로 남는다.
+    self._universe_init_async = True
     self.market_regime_snapshot = None
     self.market_regime_output = build_neutral_market_regime_output()
     self.market_regime_snapshot_ts = 0.0
@@ -110,7 +115,13 @@ def setup_logging(self):
     self.logger = logging.getLogger("UpbitTrader")
     self.logger.setLevel(logging.DEBUG)
     if not self.logger.handlers:
-        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        # 24시간 운용에서 로그가 무한히 커지지 않도록 일자 파일 안에서 로테이션한다.
+        file_handler = logging.handlers.RotatingFileHandler(
+            log_file,
+            maxBytes=int(getattr(Config, "LOG_FILE_MAX_BYTES", 5 * 1024 * 1024)),
+            backupCount=int(getattr(Config, "LOG_FILE_BACKUP_COUNT", 5)),
+            encoding="utf-8",
+        )
         file_handler.setLevel(logging.DEBUG)
         file_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
 

@@ -73,7 +73,7 @@ Upbit Pro Algo-Trader는 전문 트레이더와 퀀트 투자자를 위한 다�
 ## 시스템 요구사항
 
 - **운영체제**: Windows 10 / 11 (권장), macOS, Linux
-  - 비-Windows 참고: API 키 DPAPI 암호화 저장은 Windows 전용이라 macOS/Linux에서는 키 저장이 제한되고(일반 설정은 저장됨), 시작프로그램 등록 대신 수동 실행을 사용하세요. 리포트/폴더 자동 열기는 OS 기본 핸들러로 대체됩니다.
+  - 비-Windows 참고: API 키·Discord 웹훅 DPAPI 암호화 저장은 Windows 전용이라 macOS/Linux에서는 키·웹훅 저장이 제한되고(일반 설정은 저장됨), 시작프로그램 등록 대신 수동 실행을 사용하세요. 리포트/폴더 자동 열기는 OS 기본 핸들러로 대체됩니다.
 - **Python**: Python 3.10 이상
 - **주요 라이브러리** (2026-10-14 검증, `requirements.txt` 기준):
   - `PySide6 == 6.12.0` + `PySide6-Fluent-Widgets == 1.11.3`/`PySideSix-Frameless-Window == 0.8.2` (동일 바인딩 Fluent 셸, 타 바인딩과 혼합 금지)
@@ -345,13 +345,16 @@ tests/                    # 기능, 안정성, 리스크, 회귀 방지 단위/�
 
 ## 설정 파일 및 로컬 데이터
 
-프로그램 실행 시 루트 디렉토리에 다음 파일들이 자동 생성 및 관리됩니다.
+프로그램 실행 시 실행 디렉터리(CWD) 기준 아래 경로에 다음 파일들이 자동 생성 및 관리됩니다.
+바로가기·작업 디렉터리가 다른 실행은 상태를 따로 갖는다. 핵심 JSON은 tmp+replace 원자 저장이며,
+거래 기록 CSV 내보내기도 원자 저장이라 중단 시 기존 파일이 그대로 남는다.
 
-- `upbit_settings.json`: 시스템 설정 및 UI 파라미터 (API 키는 DPAPI 암호화 저장)
+- `upbit_settings.json`: 시스템 설정 및 UI 파라미터 (API 키·Discord 웹훅은 DPAPI 암호화 저장, schema v2)
 - `upbit_presets.json`: 사용자 정의 전략 프리셋
 - `trade_history.json`: 매매 체결 이력 및 PnL 기록
-- `reconciliation_state.json`: 미체결/대기 주문 복구 상태 저장 파일
+- `reconciliation_state.json`: 미체결/대기 주문 복구 상태 저장 파일 (OFF여도 종료 시 최소 pending만 저장하고, 시작 시 거래소 미체결을 전수 재조회한다)
 - `strategy_performance.json`: 전략별 승률/기대값 통계
+- `backtest_report_YYYYMMDD_HHMMSS.html`·`analytics_report_YYYYMMDD_HHMMSS.html`: 실행 시각별 리포트 (고정명 덮어쓰기 없음)
 - `logs/`: 시스템 실행 로그 및 주문 라이프사이클 로그 (`logs/order_lifecycle.jsonl`)
 
 ---

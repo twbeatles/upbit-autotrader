@@ -28,3 +28,24 @@ def write_json_atomic(path: str, payload: Any) -> bool:
         except Exception:
             pass
         return False
+
+
+def write_text_atomic(path: str, text: str, encoding: str = "utf-8-sig") -> bool:
+    """Write *text* atomically (tmp + os.replace). Returns True on success.
+
+    CSV/HTML 내보내기처럼 JSON이 아닌 파일도 중단 시 잘린 파일이 남지
+    않도록 같은 원자 저장 규칙을 적용한다. 실패하면 기존 파일은 그대로 둔다.
+    """
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding=encoding, newline="") as fp:
+            fp.write(text)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        return False

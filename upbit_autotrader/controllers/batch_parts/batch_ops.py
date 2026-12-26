@@ -20,6 +20,67 @@ def bind_runtime(**kwargs):
 
 
 
+def _fallback_place_market_order(self, kind, ticker, amount_or_qty, *, side, session_id, source, reserved_krw=0.0) -> "tuple[bool, Any, str]":
+    """Degraded-host 폴백: 확인-우선 1회 시도 + 동일 identifier 1회 재발행(ISSUE-009).
+
+    ``_place_*_order``가 없는 호스트에서만 탄다. blind 재시도를 하지 않고
+    응답 유실 시 identifier 조회를 먼저 수행한다. paper 모드는 로컬 체결이라
+    확인 절차 없이 직접 호출한다.
+    """
+    import uuid as _uuid
+
+    client_id = f"{kind}-{_uuid.uuid4().hex[:16]}"
+    upbit = getattr(self, "upbit", None)
+    fn_name = "buy_market_order" if kind == "buy" else "sell_market_order"
+    fn = getattr(upbit, fn_name, None) if upbit is not None else None
+    if not callable(fn):
+        return False, None, "주문 API를 사용할 수 없습니다."
+    try:
+        from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+            _create_order_confirm_first as _confirm_first,
+            _fn_supports_kw as _supports_kw,
+        )
+    except ImportError:
+        _confirm_first, _supports_kw = None, None
+    kwargs: dict = {}
+    try:
+        if callable(_supports_kw) and _supports_kw(fn, "identifier"):
+            kwargs["identifier"] = client_id
+    except Exception:
+        pass
+    operation = f"{fn_name}:{ticker}"
+    retry = getattr(self, "api_call_with_retry", None)
+    if callable(retry):
+        def _attempt():
+            return retry(self, fn, ticker, amount_or_qty, operation_name=operation, rate_group="order", max_retries=1, **kwargs)
+    else:
+        def _attempt():
+            return fn(ticker, amount_or_qty, **kwargs)
+    confirm = getattr(self, "_create_order_confirm_first", None)
+    try:
+        if callable(confirm):
+            result = confirm(_attempt, client_id, operation_name=operation)
+        elif callable(_confirm_first):
+            result = _confirm_first(self, _attempt, client_id, operation_name=operation)
+        else:
+            result = _attempt()
+    except Exception as exc:
+        return False, None, f"주문 실패: {exc}"
+    if isinstance(result, dict) and "uuid" in result:
+        mark_side = "BUY" if kind == "buy" else side
+        self.order_service.mark_pending(
+            ticker,
+            mark_side,
+            result["uuid"],
+            session_id=session_id,
+            source=source,
+            reserved_krw=(reserved_krw if kind == "buy" else 0.0),
+            identifier=client_id,
+        )
+        return True, result, ""
+    return False, result, "주문 응답이 비정상입니다."
+
+
 def execute_batch_sell(self):
     """모든 보유 코인 일괄 시장가 매도"""
     if not self.upbit and not (hasattr(self, "_is_paper_mode") and self._is_paper_mode()):
@@ -76,8 +137,8 @@ def execute_batch_sell(self):
                     self.log(f"  ⚠️ [{ticker}] 보유 수량 0으로 건너뜀")
                     continue
 
-                if self.order_service.has_pending(ticker):
-                    pending = self.order_service.get_pending(ticker)
+                if self.order_service.has_pending(ticker, side="SELL"):
+                    pending = self.order_service.get_pending(ticker, side="SELL")
                     self.log(f"  ⚠️ [{ticker}] 기존 {pending['side']} 주문 대기 중으로 건너뜀")
                     continue
 
@@ -98,20 +159,20 @@ def execute_batch_sell(self):
                         source="batch_sell",
                     )
                 else:
-                    ok, result, err_msg = self.order_service.place_sell_market(
-                        self.upbit,
+                    ok, result, err_msg = _fallback_place_market_order(
+                        self,
+                        "sell",
                         ticker,
                         qty,
                         side="SELL",
-                        pending_meta={
-                            "session_id": session_id,
-                            "source": "batch_sell",
-                        },
+                        session_id=session_id,
+                        source="batch_sell",
                     )
                 if ok and result and 'uuid' in result:
                     if hasattr(self.order_service, "update_pending"):
                         self.order_service.update_pending(
                             ticker,
+                            side="SELL",
                             avg_buy_price=float(holding.get("buy_price", 0.0) or 0.0),
                             requested_qty=float(qty or 0.0),
                             sell_reason="일괄매도",
@@ -224,8 +285,8 @@ def execute_batch_buy(self):
                     self.log(f"  ⚠️ [{coin}] 최소 주문금액 미달")
                     continue
 
-                if self.order_service.has_pending(coin):
-                    pending = self.order_service.get_pending(coin)
+                if self.order_service.has_pending(coin, side="BUY"):
+                    pending = self.order_service.get_pending(coin, side="BUY")
                     self.log(f"  ⚠️ [{coin}] 기존 {pending['side']} 주문 대기 중으로 건너뜀")
                     continue
 
@@ -254,15 +315,15 @@ def execute_batch_buy(self):
                         source="batch_buy",
                     )
                 else:
-                    ok, result, err_msg = self.order_service.place_buy_market(
-                        self.upbit,
+                    ok, result, err_msg = _fallback_place_market_order(
+                        self,
+                        "buy",
                         coin,
                         buy_amount,
-                        pending_meta={
-                            "session_id": session_id,
-                            "source": "batch_buy",
-                            "reserved_krw": buy_amount,
-                        },
+                        side="BUY",
+                        session_id=session_id,
+                        source="batch_buy",
+                        reserved_krw=buy_amount,
                     )
                 if ok and result and 'uuid' in result:
                     self.log(f"  ✅ [{coin}] 매수 주문 접수: {buy_amount:,.0f}원")
@@ -356,8 +417,8 @@ def execute_emergency_close(self):
             ticker = h['ticker']
             qty = h['qty']
             try:
-                if self.order_service.has_pending(ticker):
-                    pending = self.order_service.get_pending(ticker)
+                if self.order_service.has_pending(ticker, side="SELL"):
+                    pending = self.order_service.get_pending(ticker, side="SELL")
                     self.log(f"⚠️ [{ticker}] 기존 {pending['side']} 주문 대기 중으로 긴급청산 건너뜀")
                     continue
 
@@ -370,20 +431,20 @@ def execute_emergency_close(self):
                         source="emergency_close",
                     )
                 else:
-                    ok, result, err_msg = self.order_service.place_sell_market(
-                        self.upbit,
+                    ok, result, err_msg = _fallback_place_market_order(
+                        self,
+                        "sell",
                         ticker,
                         qty,
                         side="SELL",
-                        pending_meta={
-                            "session_id": session_id,
-                            "source": "emergency_close",
-                        },
+                        session_id=session_id,
+                        source="emergency_close",
                     )
                 if ok and result and 'uuid' in result:
                     if hasattr(self.order_service, "update_pending"):
                         self.order_service.update_pending(
                             ticker,
+                            side="SELL",
                             avg_buy_price=float(h.get("buy_price", 0.0) or 0.0),
                             requested_qty=float(qty or 0.0),
                             sell_reason="긴급청산",
@@ -414,7 +475,7 @@ def execute_emergency_close(self):
                 else:
                     self.log(f"[ERROR] [{ticker}] 긴급 청산 주문 실패: {err_msg} / {result}")
             except Exception as e:
-                self.order_service.clear_pending(ticker)
+                self.order_service.clear_pending(ticker, side="SELL")
                 self.log(f"[ERROR] {ticker} 긴급 청산 실패: {e}")
     finally:
         if table is not None:

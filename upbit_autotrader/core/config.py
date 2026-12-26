@@ -113,6 +113,8 @@ class Config:
     DEFAULT_USE_DRAWDOWN_GUARD = True
     DEFAULT_DRAWDOWN_GUARD_PCT = 5.0
     DEFAULT_MAX_CONSECUTIVE_LOSSES = 3
+    DEFAULT_EXIT_RSI_THRESHOLD = 55.0
+    DEFAULT_EXIT_ZSCORE_THRESHOLD = -0.3
 
     # Risk/reconciliation extensions
     DEFAULT_ENABLE_ACCOUNT_WIDE_SYNC = True
@@ -162,6 +164,7 @@ class Config:
     DEFAULT_MARKET_REGIME_USE_FEAR_GREED = True
     DEFAULT_MARKET_REGIME_USE_ETF_FLOW = False
     DEFAULT_FAIL_CLOSED_ON_STALE_MARKET_REGIME = False
+    DEFAULT_FAIL_CLOSED_STALE_COMPONENTS = "local_breadth,btc_trend_vol"
 
     DEFAULT_ENABLE_DISCORD_ALERTS = False
     DEFAULT_DISCORD_WEBHOOK = ""
@@ -214,6 +217,9 @@ class Config:
     STRATEGY_PERF_FILE = "strategy_performance.json"
     LOG_DIR = "logs"
     ORDER_LIFECYCLE_LOG_FILE = "logs/order_lifecycle.jsonl"
+    LOG_FILE_MAX_BYTES = 5 * 1024 * 1024
+    LOG_FILE_BACKUP_COUNT = 5
+    ORDER_LIFECYCLE_MAX_BYTES = 10 * 1024 * 1024
 
     # ---------------------------------------------------------------------
     # Runtime/system
@@ -368,6 +374,7 @@ class Config:
         "market_regime_use_fear_greed": "Alternative Fear & Greed Index를 1단계 레짐 점수에 반영합니다.",
         "market_regime_use_etf_flow": "ETF flow + BTC dominance 오버레이를 사용합니다. 기본값은 OFF입니다.",
         "fail_closed_on_stale_market_regime": "핵심 시장 레짐 데이터가 stale/error이면 신규 진입을 차단합니다.",
+        "fail_closed_stale_components": "fail-closed 검사 대상 시장 레짐 요소(콤마 구분). 예: local_breadth,btc_trend_vol,fear_greed",
         "weight_rebalance_daily": "전략 가중치를 일 1회 자동 리밸런싱합니다.",
         "discord_alerts": "운영 이벤트를 Discord 웹훅으로 전송합니다.",
         "persist_reconciliation": "pending/manual/orphan 상태를 디스크에 주기적으로 저장합니다.",
@@ -378,7 +385,7 @@ class Config:
         "auto_recover_open_orders": "시작 시 거래소에 잔존하는 미체결 주문을 감지하여 수동검토 큐에 자동 등록합니다.",
         "use_orderbook_guard": "매수 전 호가창 스프레드 및 잔량 깊이를 사전 점검하여 슬리피지를 방어합니다.",
         "max_orderbook_spread_bps": "허용 가능한 최대 호가창 스프레드(bps)입니다. 초과 시 매수를 보류합니다.",
-        "order_ticket": "단일 종목 수동 주문 티켓입니다. 시장가/지정가/최유리를 지원합니다.",
+        "order_ticket": "단일 종목 수동 주문 티켓입니다. 시장가/최유리를 지원하며, 지정가는 주문 검증(order/test)만 가능합니다.",
         "ticket_confirm": "체크 시 티켓 주문 전 확인 창을 표시합니다. LIVE에서는 항상 확인합니다.",
     }
 

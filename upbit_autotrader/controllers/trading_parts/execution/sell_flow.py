@@ -30,8 +30,8 @@ def execute_sell(self, ticker, reason):
     if not self.upbit and not self._is_paper_mode():
         return
     self._ensure_order_stability_state()
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="SELL"):
+        pending = self.order_service.get_pending(ticker, side="SELL")
         self.log(f"[{ticker}] 중복 주문 방지: {pending['side']} 주문 대기 중")
         return
 
@@ -68,6 +68,7 @@ def execute_sell(self, ticker, reason):
             if hasattr(self.order_service, "update_pending"):
                 self.order_service.update_pending(
                     ticker,
+                    side="SELL",
                     requested_qty=float(qty or 0.0),
                     sell_reason=str(reason or "매도"),
                     context_label="매도",
@@ -86,7 +87,7 @@ def execute_sell(self, ticker, reason):
         else:
             self.log(f"[ERROR] 매도 주문 실패: {err_msg} / {result}")
     except Exception as e:
-        self.order_service.clear_pending(ticker)
+        self.order_service.clear_pending(ticker, side="SELL")
         self.log(f"[ERROR] 매도 주문 실패: {e}")
         self.logger.error(f"매도 주문 실패 ({ticker}): {e}")
 
@@ -98,8 +99,8 @@ def _execute_partial_sell(self, ticker, qty, reason, level=None):
     info = self.universe.get(ticker)
     if not info or qty <= 0:
         return False
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="SELL"):
+        pending = self.order_service.get_pending(ticker, side="SELL")
         self.log(f"[{ticker}] 중복 주문 방지: {pending['side']} 주문 대기 중")
         return False
 
@@ -134,6 +135,7 @@ def _execute_partial_sell(self, ticker, qty, reason, level=None):
             if hasattr(self.order_service, "update_pending"):
                 self.order_service.update_pending(
                     ticker,
+                    side="SELL",
                     requested_qty=float(qty or 0.0),
                     sell_reason=str(reason or "분할익절"),
                     partial_level=level,
@@ -152,7 +154,7 @@ def _execute_partial_sell(self, ticker, qty, reason, level=None):
         self.log(f"[ERROR] 분할 매도 실패: {err_msg} / {result}")
         return False
     except Exception as e:
-        self.order_service.clear_pending(ticker)
+        self.order_service.clear_pending(ticker, side="SELL")
         self.log(f"[ERROR] 분할 매도 실패: {e}")
         self.logger.error(f"분할 매도 실패 ({ticker}): {e}")
         return False
@@ -161,7 +163,7 @@ def _execute_partial_sell(self, ticker, qty, reason, level=None):
 def _check_partial_sell_execution(self, ticker, uuid, qty, reason, level=None, retry_count=0, session_id=None):
     """분할 매도 체결 확인"""
     MAX_RETRIES = 30
-    pending = self.order_service.get_pending(ticker)
+    pending = self.order_service.get_pending(ticker, side="SELL")
     if not pending or (pending and str(pending.get("uuid")) != str(uuid)):
         return
     clear_pending_if_uuid = getattr(self.order_service, "clear_pending_if_uuid", None)
@@ -175,10 +177,11 @@ def _check_partial_sell_execution(self, ticker, uuid, qty, reason, level=None, r
         if pending and hasattr(self.order_service, "update_pending"):
             self.order_service.update_pending(
                 ticker,
+                side="SELL",
                 last_checked_at=datetime.datetime.now(),
                 retry_count=int(pending.get("retry_count", 0) or 0) + 1,
             )
-            self._transition_pending(ticker, "wait", reason="partial_sell_execution_poll")
+            self._transition_pending(ticker, "wait", reason="partial_sell_execution_poll", side="SELL")
 
         if session_id is not None and session_id != getattr(self, "_active_session_id", 0):
             if state in ("done", "cancel"):
@@ -194,7 +197,7 @@ def _check_partial_sell_execution(self, ticker, uuid, qty, reason, level=None, r
 
         if terminal_with_fill:
             transition_reason = "partial_sell_execution_done" if state == "done" else "partial_sell_execution_cancel_with_fill"
-            self._transition_pending(ticker, "done", reason=transition_reason, metadata={"raw_state": state})
+            self._transition_pending(ticker, "done", reason=transition_reason, metadata={"raw_state": state}, side="SELL")
             info = self.universe.get(ticker)
             if not info:
                 if callable(clear_pending_if_uuid):
@@ -289,7 +292,7 @@ def _check_partial_sell_execution(self, ticker, uuid, qty, reason, level=None, r
             if callable(mark_reconciliation):
                 mark_reconciliation()
         elif state == "cancel":
-            self._transition_pending(ticker, "cancel", reason="partial_sell_execution_cancel")
+            self._transition_pending(ticker, "cancel", reason="partial_sell_execution_cancel", side="SELL")
             if callable(clear_pending_if_uuid):
                 clear_pending_if_uuid(ticker, uuid)
             else:
@@ -318,7 +321,7 @@ def _check_partial_sell_execution(self, ticker, uuid, qty, reason, level=None, r
 def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=None):
     """매도 체결 확인"""
     MAX_RETRIES = 30
-    pending = self.order_service.get_pending(ticker)
+    pending = self.order_service.get_pending(ticker, side="SELL")
     if not pending or (pending and str(pending.get("uuid")) != str(uuid)):
         return
     clear_pending_if_uuid = getattr(self.order_service, "clear_pending_if_uuid", None)
@@ -338,11 +341,12 @@ def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=N
         if pending and hasattr(self.order_service, "update_pending"):
             self.order_service.update_pending(
                 ticker,
+                side="SELL",
                 last_checked_at=datetime.datetime.now(),
                 retry_count=int(pending.get("retry_count", 0) or 0) + 1,
             )
             if callable(transition_pending):
-                transition_pending(ticker, "wait", reason="sell_execution_poll")
+                transition_pending(ticker, "wait", reason="sell_execution_poll", side="SELL")
 
         if session_id is not None and session_id != getattr(self, "_active_session_id", 0):
             if state in ("done", "cancel") and callable(handle_session_mismatch):
@@ -359,7 +363,7 @@ def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=N
         if terminal_with_fill:
             if callable(transition_pending):
                 reason_key = "sell_execution_done" if state == "done" else "sell_execution_cancel_with_fill"
-                transition_pending(ticker, "done", reason=reason_key, metadata={"raw_state": state})
+                transition_pending(ticker, "done", reason=reason_key, metadata={"raw_state": state}, side="SELL")
             info = self.universe.get(ticker)
             if not info:
                 if callable(clear_pending_if_uuid):
@@ -512,7 +516,7 @@ def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=N
                 mark_reconciliation()
         elif state == "cancel":
             if callable(transition_pending):
-                transition_pending(ticker, "cancel", reason="sell_execution_cancel")
+                transition_pending(ticker, "cancel", reason="sell_execution_cancel", side="SELL")
             self.log(f"⚠️ [{ticker}] 매도 주문 취소됨")
             info = self.universe.get(ticker)
             if info and info["qty"] > 0:

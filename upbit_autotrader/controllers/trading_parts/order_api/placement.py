@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
 
@@ -10,6 +11,83 @@ except ImportError:
     pyupbit = pyupbit_fallback
 
 from .retry import api_call_with_retry
+
+
+def _fn_supports_kw(fn, name):
+    try:
+        import inspect
+
+        return str(name) in inspect.signature(fn).parameters
+    except Exception:
+        return False
+
+
+def _host_is_paper_mode(host) -> bool:
+    fn = getattr(host, "_is_paper_mode", None)
+    if not callable(fn):
+        return False
+    try:
+        return bool(fn())
+    except Exception:
+        return False
+
+
+def _find_order_by_identifier(self, identifier):
+    """Confirm-first 조회: 응답 유실 시 identifier로 거래소 주문을 찾는다."""
+    identifier = str(identifier or "").strip()
+    if not identifier or _host_is_paper_mode(self):
+        return None
+    getter = getattr(self, "_api_get_orders_by_uuids", None)
+    if callable(getter):
+        try:
+            rows: Any = getter(identifiers=[identifier])
+        except Exception:
+            rows = None
+        if isinstance(rows, (list, tuple)):
+            for row in rows:
+                if isinstance(row, dict) and row.get("uuid"):
+                    return row
+            return None
+    open_getter = getattr(self, "_api_get_open_orders", None)
+    if callable(open_getter):
+        try:
+            rows: Any = open_getter() or []
+        except Exception:
+            return None
+        for row in rows:
+            if isinstance(row, dict) and str(row.get("identifier") or "") == identifier and row.get("uuid"):
+                return row
+    return None
+
+
+def _create_order_confirm_first(self, attempt_fn, identifier, operation_name=""):
+    """주문 생성 1회 시도 후 uuid 없으면 확인 우선(ISSUE-009).
+
+    paper 모드는 로컬 체결이라 확인 절차 없이 바로 호출한다.
+    live는 응답 유실 시 재발행이 아니라 identifier 조회를 먼저 하고,
+    없을 때만 같은 identifier로 1회 재발행한다(멱등).
+    """
+    if _host_is_paper_mode(self):
+        return attempt_fn()
+    try:
+        result = attempt_fn()
+        first_failed = False
+    except Exception:
+        result = None
+        first_failed = True
+    if isinstance(result, dict) and result.get("uuid"):
+        return result
+    found = _find_order_by_identifier(self, identifier) if identifier else None
+    if isinstance(found, dict) and found.get("uuid"):
+        if hasattr(self, "log"):
+            try:
+                self.log(f"[{operation_name}] 응답 유실 주문을 확인으로 복구했습니다.")
+            except Exception:
+                pass
+        return found
+    if first_failed or result is None:
+        return attempt_fn()
+    return result
 
 
 def _place_buy_order(self, ticker, krw_amount, session_id=0, source="auto_buy", identifier=""):
@@ -31,11 +109,11 @@ def _place_buy_order(self, ticker, krw_amount, session_id=0, source="auto_buy", 
                 reserved_krw=krw_amount,
                 identifier=client_id,
             )
-            self._transition_pending(ticker, "wait", reason="buy_order_submitted")
+            self._transition_pending(ticker, "wait", reason="buy_order_submitted", side="BUY")
             self._mark_reconciliation_dirty()
         return ok, result, err_msg
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="BUY"):
+        pending = self.order_service.get_pending(ticker, side="BUY")
         return False, None, f"이미 {pending['side']} 주문이 대기 중입니다."
     result = self._api_buy_market_order(ticker, krw_amount, identifier=client_id)
     if result and "uuid" in result:
@@ -48,7 +126,7 @@ def _place_buy_order(self, ticker, krw_amount, session_id=0, source="auto_buy", 
             reserved_krw=krw_amount,
             identifier=client_id,
         )
-        self._transition_pending(ticker, "wait", reason="buy_order_submitted")
+        self._transition_pending(ticker, "wait", reason="buy_order_submitted", side="BUY")
         self._mark_reconciliation_dirty()
         return True, result, ""
     return False, result, "매수 주문 응답이 비정상입니다."
@@ -71,11 +149,11 @@ def _place_sell_order(self, ticker, qty, side="SELL", session_id=0, source="auto
                 source=source,
                 identifier=client_id,
             )
-            self._transition_pending(ticker, "wait", reason="sell_order_submitted")
+            self._transition_pending(ticker, "wait", reason="sell_order_submitted", side="SELL")
             self._mark_reconciliation_dirty()
         return ok, result, err_msg
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="SELL"):
+        pending = self.order_service.get_pending(ticker, side="SELL")
         return False, None, f"이미 {pending['side']} 주문이 대기 중입니다."
     result = self._api_sell_market_order(ticker, qty, identifier=client_id)
     if result and "uuid" in result:
@@ -87,7 +165,7 @@ def _place_sell_order(self, ticker, qty, side="SELL", session_id=0, source="auto
             source=source,
             identifier=client_id,
         )
-        self._transition_pending(ticker, "wait", reason="sell_order_submitted")
+        self._transition_pending(ticker, "wait", reason="sell_order_submitted", side="SELL")
         self._mark_reconciliation_dirty()
         return True, result, ""
     return False, result, "매도 주문 응답이 비정상입니다."
@@ -98,8 +176,8 @@ def _place_best_buy_order(self, ticker, krw_amount, time_in_force="ioc", session
     client_id = str(identifier or f"best-buy-{uuid.uuid4().hex[:16]}")
     if self._is_paper_mode():
         return _place_buy_order(self, ticker, krw_amount, session_id=session_id, source=source, identifier=client_id)
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="BUY"):
+        pending = self.order_service.get_pending(ticker, side="BUY")
         return False, None, f"이미 {pending['side']} 주문이 대기 중입니다."
 
     fn = getattr(getattr(self, "upbit", None), "buy_best_order", None)
@@ -107,16 +185,20 @@ def _place_best_buy_order(self, ticker, krw_amount, time_in_force="ioc", session
         # Fallback to market buy
         return _place_buy_order(self, ticker, krw_amount, session_id=session_id, source=source, identifier=client_id)
 
-    result = api_call_with_retry(
-        self,
-        fn,
-        ticker,
-        krw_amount,
-        identifier=client_id,
-        time_in_force=time_in_force,
-        operation_name=f"buy_best_order:{ticker}",
-        rate_group="order",
-    )
+    def _attempt_best_buy():
+        return api_call_with_retry(
+            self,
+            fn,
+            ticker,
+            krw_amount,
+            identifier=client_id,
+            time_in_force=time_in_force,
+            operation_name=f"buy_best_order:{ticker}",
+            rate_group="order",
+            max_retries=1,
+        )
+
+    result = _create_order_confirm_first(self, _attempt_best_buy, client_id, operation_name=f"buy_best_order:{ticker}")
     if result and "uuid" in result:
         self.order_service.mark_pending(
             ticker,
@@ -127,7 +209,7 @@ def _place_best_buy_order(self, ticker, krw_amount, time_in_force="ioc", session
             reserved_krw=krw_amount,
             identifier=client_id,
         )
-        self._transition_pending(ticker, "wait", reason="best_buy_order_submitted")
+        self._transition_pending(ticker, "wait", reason="best_buy_order_submitted", side="BUY")
         self._mark_reconciliation_dirty()
         return True, result, ""
     return False, result, "최유리 매수 주문 응답이 비정상입니다."
@@ -138,8 +220,8 @@ def _place_best_sell_order(self, ticker, qty, time_in_force="ioc", side="SELL", 
     client_id = str(identifier or f"best-sell-{uuid.uuid4().hex[:16]}")
     if self._is_paper_mode():
         return _place_sell_order(self, ticker, qty, side=side, session_id=session_id, source=source, identifier=client_id)
-    if self.order_service.has_pending(ticker):
-        pending = self.order_service.get_pending(ticker)
+    if self.order_service.has_pending(ticker, side="SELL"):
+        pending = self.order_service.get_pending(ticker, side="SELL")
         return False, None, f"이미 {pending['side']} 주문이 대기 중입니다."
 
     fn = getattr(getattr(self, "upbit", None), "sell_best_order", None)
@@ -147,16 +229,20 @@ def _place_best_sell_order(self, ticker, qty, time_in_force="ioc", side="SELL", 
         # Fallback to market sell
         return _place_sell_order(self, ticker, qty, side=side, session_id=session_id, source=source, identifier=client_id)
 
-    result = api_call_with_retry(
-        self,
-        fn,
-        ticker,
-        qty,
-        identifier=client_id,
-        time_in_force=time_in_force,
-        operation_name=f"sell_best_order:{ticker}",
-        rate_group="order",
-    )
+    def _attempt_best_sell():
+        return api_call_with_retry(
+            self,
+            fn,
+            ticker,
+            qty,
+            identifier=client_id,
+            time_in_force=time_in_force,
+            operation_name=f"sell_best_order:{ticker}",
+            rate_group="order",
+            max_retries=1,
+        )
+
+    result = _create_order_confirm_first(self, _attempt_best_sell, client_id, operation_name=f"sell_best_order:{ticker}")
     if result and "uuid" in result:
         self.order_service.mark_pending(
             ticker,
@@ -166,7 +252,7 @@ def _place_best_sell_order(self, ticker, qty, time_in_force="ioc", side="SELL", 
             source=source,
             identifier=client_id,
         )
-        self._transition_pending(ticker, "wait", reason="best_sell_order_submitted")
+        self._transition_pending(ticker, "wait", reason="best_sell_order_submitted", side="SELL")
         self._mark_reconciliation_dirty()
         return True, result, ""
     return False, result, "최유리 매도 주문 응답이 비정상입니다."
@@ -179,20 +265,22 @@ def _api_buy_market_order(self, ticker, krw_amount, identifier=None):
         return None
     fn = self.upbit.buy_market_order
     kwargs = {}
-    if identifier:
-        import inspect
-        sig = inspect.signature(fn)
-        if "identifier" in sig.parameters:
-            kwargs["identifier"] = identifier
-    return api_call_with_retry(
-        self,
-        fn,
-        ticker,
-        krw_amount,
-        operation_name=f"buy_market_order:{ticker}",
-        rate_group="order",
-        **kwargs,
-    )
+    if identifier and _fn_supports_kw(fn, "identifier"):
+        kwargs["identifier"] = identifier
+
+    def _attempt():
+        return api_call_with_retry(
+            self,
+            fn,
+            ticker,
+            krw_amount,
+            operation_name=f"buy_market_order:{ticker}",
+            rate_group="order",
+            max_retries=1,
+            **kwargs,
+        )
+
+    return _create_order_confirm_first(self, _attempt, identifier, operation_name=f"buy_market_order:{ticker}")
 
 
 def _api_sell_market_order(self, ticker, qty, identifier=None):
@@ -202,17 +290,19 @@ def _api_sell_market_order(self, ticker, qty, identifier=None):
         return None
     fn = self.upbit.sell_market_order
     kwargs = {}
-    if identifier:
-        import inspect
-        sig = inspect.signature(fn)
-        if "identifier" in sig.parameters:
-            kwargs["identifier"] = identifier
-    return api_call_with_retry(
-        self,
-        fn,
-        ticker,
-        qty,
-        operation_name=f"sell_market_order:{ticker}",
-        rate_group="order",
-        **kwargs,
-    )
+    if identifier and _fn_supports_kw(fn, "identifier"):
+        kwargs["identifier"] = identifier
+
+    def _attempt():
+        return api_call_with_retry(
+            self,
+            fn,
+            ticker,
+            qty,
+            operation_name=f"sell_market_order:{ticker}",
+            rate_group="order",
+            max_retries=1,
+            **kwargs,
+        )
+
+    return _create_order_confirm_first(self, _attempt, identifier, operation_name=f"sell_market_order:{ticker}")

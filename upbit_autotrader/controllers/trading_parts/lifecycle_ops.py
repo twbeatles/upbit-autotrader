@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import time
+from typing import Any
 
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.services.rate_limit import RateLimitState
@@ -32,6 +33,8 @@ def _ensure_order_stability_state(self):
         self._api_last_call_ts = 0.0
     if not hasattr(self, "_api_last_call_ts_by_group"):
         self._api_last_call_ts_by_group = {}
+    if not hasattr(self, "_balance_last_refresh_ts"):
+        self._balance_last_refresh_ts = 0.0
     if not hasattr(self, "_rate_limit_state"):
         self._rate_limit_state = RateLimitState(
             min_interval_by_group=dict(getattr(Config, "API_MIN_INTERVAL_BY_GROUP_SEC", {}) or {})
@@ -42,6 +45,8 @@ def _ensure_order_stability_state(self):
         self._last_price_update_ts = 0.0
     if not hasattr(self, "_price_feed_recovery_attempted"):
         self._price_feed_recovery_attempted = False
+    if not hasattr(self, "_stale_sell_only_evaluated"):
+        self._stale_sell_only_evaluated = False
     if not hasattr(self, "_twap_buy_plans"):
         self._twap_buy_plans = {}
     if not hasattr(self, "_reconciliation_dirty"):
@@ -91,6 +96,19 @@ def _emit_order_lifecycle_event(
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
+        try:
+            max_bytes = int(getattr(Config, "ORDER_LIFECYCLE_MAX_BYTES", 10 * 1024 * 1024) or 0)
+        except (TypeError, ValueError):
+            max_bytes = 0
+        if max_bytes > 0:
+            try:
+                if os.path.exists(path) and os.path.getsize(path) >= max_bytes:
+                    rotated = f"{path}.1"
+                    if os.path.exists(rotated):
+                        os.remove(rotated)
+                    os.replace(path, rotated)
+            except Exception:
+                pass
         payload = {
             "timestamp": datetime.datetime.now().isoformat(),
             "event_type": str(event_type or ""),
@@ -111,6 +129,28 @@ def _emit_order_lifecycle_event(
             logger.warning(f"order lifecycle 로그 저장 실패: {exc}")
 
 
+def _sanitize_twap_buy_plans(plans):
+    # ISSUE-007: reconciliation 저장용으로 TWAP 잔여 계획을 JSON-safe 형태로 정제한다.
+    sanitized = {}
+    for ticker, plan in dict(plans or {}).items():
+        if not isinstance(plan, dict):
+            continue
+        try:
+            slices = [float(v) for v in list(plan.get("slices", []) or []) if float(v) > 0]
+        except (TypeError, ValueError):
+            continue
+        sanitized[str(ticker)] = {
+            "slices": slices,
+            "next_idx": max(0, int(plan.get("next_idx", 0) or 0)),
+            "interval_sec": max(0, int(plan.get("interval_sec", 8) or 0)),
+            "session_id": int(plan.get("session_id", 0) or 0),
+            "curr_price": float(plan.get("curr_price", 0.0) or 0.0),
+            "skipped_slices": max(0, int(plan.get("skipped_slices", 0) or 0)),
+            "skipped_notional_krw": max(0.0, float(plan.get("skipped_notional_krw", 0.0) or 0.0)),
+        }
+    return sanitized
+
+
 def _build_reconciliation_state(self):
     _ensure_order_stability_state(self)
     pending = self.order_service.list_pending() if hasattr(self.order_service, "list_pending") else {}
@@ -119,18 +159,43 @@ def _build_reconciliation_state(self):
         "manual_review_queue": dict(getattr(self, "_manual_review_queue", {}) or {}),
         "orphan_events": list(getattr(self, "_orphan_events", []) or []),
         "reserved_krw_by_ticker": dict(getattr(self, "_reserved_krw_by_ticker", {}) or {}),
+        "twap_buy_plans": _sanitize_twap_buy_plans(getattr(self, "_twap_buy_plans", {}) or {}),
         "active_session_id": int(getattr(self, "_active_session_id", 0) or 0),
     }
 
 
+def _auto_recover_open_orders_enabled(self):
+    # ISSUE-004: 시작 시 거래소 미체결 전수 재조회 여부. 위젯이 없으면 기본값(ON)을 쓴다.
+    chk = getattr(self, "chk_auto_recover_open_orders", None)
+    if chk is not None and hasattr(chk, "isChecked"):
+        try:
+            return bool(chk.isChecked())
+        except Exception:
+            pass
+    return bool(getattr(Config, "DEFAULT_AUTO_RECOVER_OPEN_ORDERS", True))
+
+
 def _persist_reconciliation_state(self, force=False):
     _ensure_order_stability_state(self)
-    if not bool(getattr(self, "persist_reconciliation_state", False)):
-        return False
-    if not force and not bool(getattr(self, "_reconciliation_dirty", False)):
-        return False
     store = getattr(self, "reconciliation_store", None)
     if store is None or not hasattr(store, "save"):
+        return False
+    if not bool(getattr(self, "persist_reconciliation_state", False)):
+        # ISSUE-004: OFF이어도 종료 시점(force)에는 최소 pending만 영속화한다.
+        # 주기 저장(force=False)은 건너뛰어 OFF 의미를 유지한다.
+        if not force:
+            return False
+        pending = self.order_service.list_pending() if hasattr(self.order_service, "list_pending") else {}
+        minimal = {
+            "pending_orders": dict(pending or {}),
+            "manual_review_queue": {},
+            "orphan_events": [],
+            "reserved_krw_by_ticker": {},
+            "twap_buy_plans": {},
+            "active_session_id": int(getattr(self, "_active_session_id", 0) or 0),
+        }
+        return bool(store.save(minimal))
+    if not force and not bool(getattr(self, "_reconciliation_dirty", False)):
         return False
     state = _build_reconciliation_state(self)
     ok = bool(store.save(state))
@@ -141,17 +206,46 @@ def _persist_reconciliation_state(self, force=False):
 
 def _load_reconciliation_state(self):
     _ensure_order_stability_state(self)
-    if not bool(getattr(self, "persist_reconciliation_state", False)):
-        return
     store = getattr(self, "reconciliation_store", None)
+    if not bool(getattr(self, "persist_reconciliation_state", False)):
+        # ISSUE-004: OFF이어도 종료 시 저장된 최소 pending은 복원한다.
+        # 수동검토 큐·예약금·TWAP 계획은 OFF 취지에 맞게 복원하지 않는다.
+        if store is None or not hasattr(store, "load"):
+            return
+        try:
+            pending_orders = dict((store.load() or {}).get("pending_orders", {}) or {})
+        except Exception:
+            return
+        if pending_orders and hasattr(self, "order_service"):
+            restore = getattr(self.order_service, "restore_pending_orders", None)
+            if callable(restore):
+                restore(pending_orders)
+            else:
+                self.order_service.pending_orders = dict(pending_orders)
+            self.pending_orders = self.order_service.pending_orders
+        self._reconciliation_dirty = False
+        return
+    if store is None or not hasattr(store, "load"):
+        return
     if store is None or not hasattr(store, "load"):
         return
     payload = store.load() or {}
     pending_orders = payload.get("pending_orders", {})
     if hasattr(self, "order_service") and isinstance(pending_orders, dict):
-        self.order_service.pending_orders = dict(pending_orders)
+        restore = getattr(self.order_service, "restore_pending_orders", None)
+        if callable(restore):
+            restore(pending_orders)
+        else:
+            self.order_service.pending_orders = dict(pending_orders)
         self.pending_orders = self.order_service.pending_orders
     self._manual_review_queue = dict(payload.get("manual_review_queue", {}) or {})
+    restored_plans = _sanitize_twap_buy_plans(payload.get("twap_buy_plans", {}) or {})
+    if restored_plans and hasattr(self, "log"):
+        try:
+            self.log(f"TWAP 잔여 계획 {len(restored_plans)}건을 복원했습니다.")
+        except Exception:
+            pass
+    self._twap_buy_plans = restored_plans
     self._orphan_events = list(payload.get("orphan_events", []) or [])
     self._reserved_krw_by_ticker = {
         str(k): float(v or 0.0)
@@ -170,10 +264,16 @@ def _persist_strategy_performance(self):
     return bool(tracker.save(getattr(Config, "STRATEGY_PERF_FILE", "strategy_performance.json")))
 
 
-def _transition_pending(self, ticker, next_state, reason="", metadata=None):
+def _transition_pending(self, ticker, next_state, reason="", metadata=None, side=None):
     if not hasattr(self, "order_service") or not hasattr(self.order_service, "transition_pending"):
         return False
-    pending_before = self.order_service.get_pending(ticker) if hasattr(self.order_service, "get_pending") else None
+    getter: Any = getattr(self.order_service, "get_pending", None)
+    pending_before: Any = getter(ticker, side=side) if callable(getter) else None
+    if pending_before is None and side is not None and callable(getter):
+        try:
+            pending_before = getter(ticker)
+        except TypeError:
+            pending_before = None
     state_from = str((pending_before or {}).get("lifecycle_state", ""))
     transitioned = bool(
         self.order_service.transition_pending(
@@ -181,6 +281,7 @@ def _transition_pending(self, ticker, next_state, reason="", metadata=None):
             next_state=next_state,
             reason=reason,
             metadata=metadata or {},
+            side=side,
         )
     )
     if transitioned:
@@ -205,7 +306,20 @@ def _register_manual_review(self, ticker, uuid, reason, order=None, extra=None):
     _ensure_order_stability_state(self)
     if not self._manual_review_on_timeout():
         return
-    pending = self.order_service.get_pending(ticker) if hasattr(self, "order_service") else None
+    pending: Any = None
+    if hasattr(self, "order_service"):
+        find_by_uuid = getattr(self.order_service, "get_pending_by_uuid", None)
+        if callable(find_by_uuid) and uuid:
+            try:
+                found_pair: Any = find_by_uuid(uuid)
+                _found_ticker, pending = found_pair
+            except Exception:
+                pending = None
+        if pending is None:
+            try:
+                pending = self.order_service.get_pending(ticker)
+            except TypeError:
+                pending = None
     if pending and hasattr(self.order_service, "update_pending"):
         self.order_service.update_pending(ticker, needs_manual_review=True)
     _transition_pending(self, ticker, "manual_review", reason=reason, metadata={"uuid": uuid})
@@ -358,11 +472,19 @@ def _recover_exchange_open_orders(self):
             if not uuid_val or not market:
                 continue
 
-            # If order is already tracked in pending_orders, skip
-            if hasattr(self, "order_service") and self.order_service.has_pending(market):
-                pending = self.order_service.get_pending(market)
-                if str((pending or {}).get("uuid")) == uuid_val:
-                    continue
+            # If order is already tracked in pending_orders, skip (uuid-first
+            # so a SELL slot never hides a tracked BUY uuid and vice versa)
+            if hasattr(self, "order_service"):
+                find_by_uuid = getattr(self.order_service, "get_pending_by_uuid", None)
+                if callable(find_by_uuid):
+                    found_pair: Any = find_by_uuid(uuid_val)
+                    tracked_ticker, _tracked = found_pair
+                    if tracked_ticker:
+                        continue
+                elif self.order_service.has_pending(market):
+                    pending = self.order_service.get_pending(market)
+                    if str((pending or {}).get("uuid")) == uuid_val:
+                        continue
 
             # Unrecognized open order on exchange
             recovered_count += 1

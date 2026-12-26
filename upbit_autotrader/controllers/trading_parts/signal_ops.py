@@ -92,6 +92,78 @@ def calculate_entry_score(self, ticker, curr_price, info, snapshot=None):
     return score, reasons
 
 
+def _evaluate_stale_sell_only(self):
+    """ISSUE-005: 피드 stale 지속 시 보유 종목 손절 전용 REST 1회 평가.
+
+    신규 진입은 평가하지 않고(진입 차단 유지), 보유 종목마다 REST 현재가 1회로
+    ``_check_sell_condition``만 돌린다. SELL pending이 있으면 중복 주문을 막기
+    위해 건너뛴다. stale 구간당 1회만 수행하고, 피드 복구 시 플래그가 해제된다.
+    """
+    self._ensure_order_stability_state()
+    if bool(getattr(self, "_stale_sell_only_evaluated", False)):
+        return False
+    universe = getattr(self, "universe", None) or {}
+    holdings = [
+        (ticker, info)
+        for ticker, info in universe.items()
+        if isinstance(info, dict)
+        and str(info.get("state", "")) == "보유중"
+        and float(info.get("qty", 0.0) or 0.0) > 0
+    ]
+    self._stale_sell_only_evaluated = True
+    if not holdings:
+        return False
+    has_pending = getattr(getattr(self, "order_service", None), "has_pending", None)
+    for ticker, info in holdings:
+        try:
+            if callable(has_pending) and has_pending(ticker, side="SELL"):
+                continue
+            price = _fetch_stale_fallback_price(self, ticker)
+            if price is None or float(price) <= 0:
+                continue
+            price = float(price)
+            info["current"] = price
+            _check_sell_condition(self, ticker, price, info)
+        except Exception:
+            continue
+    if hasattr(self, "log"):
+        try:
+            self.log(f"가격 피드 stale 중 보유 {len(holdings)}종목 손절 조건을 REST로 1회 평가했습니다.")
+        except Exception:
+            pass
+    return True
+
+
+def _fetch_stale_fallback_price(self, ticker):
+    """stale 폴백용 현재가 1회 조회. upbit 인스턴스 우선, pyupbit 폴백."""
+    upbit_inst = getattr(self, "upbit", None)
+    if upbit_inst is not None and hasattr(upbit_inst, "get_current_price"):
+        try:
+            price = upbit_inst.get_current_price(ticker)
+            if isinstance(price, dict):
+                price = price.get(ticker)
+            if price:
+                return float(price)
+        except Exception:
+            pass
+    try:
+        from upbit_autotrader.controllers.trading_controller import (
+            pyupbit as controller_pyupbit,
+        )
+    except Exception:
+        controller_pyupbit = None
+    if controller_pyupbit is not None and hasattr(controller_pyupbit, "get_current_price"):
+        try:
+            price = controller_pyupbit.get_current_price(ticker)
+            if isinstance(price, dict):
+                price = price.get(ticker)
+            if price:
+                return float(price)
+        except Exception:
+            return None
+    return None
+
+
 def on_price_update(self, prices):
     """실시간 가격 업데이트"""
     if not self.is_running:
@@ -100,6 +172,7 @@ def on_price_update(self, prices):
     if prices:
         self._last_price_update_ts = time.time()
         self._price_feed_recovery_attempted = False
+        self._stale_sell_only_evaluated = False
 
     self.table.setUpdatesEnabled(False)
     try:

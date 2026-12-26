@@ -12,6 +12,34 @@ except ImportError:  # pragma: no cover - exercised by tests without optional de
     pyupbit = pyupbit_fallback
 
 
+def get_paper_price_map(upbit, tickers) -> Dict[str, float]:
+    """페이퍼 평가용 현재가 맵. 네이티브 클라이언트를 우선하고 전역 pyupbit로 폴백한다."""
+    listed = [str(t) for t in (tickers or []) if str(t or "").strip()]
+    if not listed:
+        return {}
+    arg = listed if len(listed) > 1 else listed[0]
+    prices = None
+    getter = getattr(upbit, "get_current_price", None)
+    if callable(getter):
+        try:
+            prices = getter(arg)
+        except Exception:
+            prices = None
+    if prices is None and pyupbit is not None and pyupbit is not pyupbit_fallback:
+        try:
+            prices = cast(Any, pyupbit).get_current_price(arg)
+        except Exception:
+            prices = None
+    if isinstance(prices, dict):
+        return {str(k): float(v or 0.0) for k, v in prices.items()}
+    if len(listed) == 1 and prices is not None:
+        try:
+            return {listed[0]: float(cast(Any, prices))}
+        except (TypeError, ValueError):
+            return {}
+    return {}
+
+
 def get_account_holdings(
     upbit,
     min_order_value: float = 5000.0,

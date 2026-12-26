@@ -29,6 +29,8 @@ class MarketRegimeOutput:
     label: str
     stale_components: list[str] = field(default_factory=list)
     details: Dict[str, float] = field(default_factory=dict)
+    # details에 폴백 50.0으로 채워진 실패 소스 목록. 점수 계산에서는 제외된다.
+    failed_components: list[str] = field(default_factory=list)
 
 
 def _weighted_score(components: list[tuple[str, Optional[float], float]], stale_components: list[str]) -> float:
@@ -101,11 +103,13 @@ def build_market_regime_output(
     overlay_score = compute_overlay_score(snapshot)
     final_score = merge_market_regime_scores(phase1_score, overlay_score, use_overlay=use_overlay)
     label, multiplier = resolve_market_regime_label_and_multiplier(final_score)
+    stale = list(snapshot.stale_components)
     return MarketRegimeOutput(
         market_regime_score=final_score,
         risk_multiplier=multiplier,
         label=label,
-        stale_components=list(snapshot.stale_components),
+        stale_components=stale,
+        failed_components=[c for c in stale if c != "disabled"],
         details={
             "phase1_score": float(phase1_score),
             "overlay_score": float(overlay_score) if overlay_score is not None else 50.0,

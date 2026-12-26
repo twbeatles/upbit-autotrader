@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QSpinBox,
 )
 
@@ -60,6 +61,12 @@ def build_market_regime_group(self):
     self.chk_fail_closed_on_stale_market_regime.setChecked(Config.DEFAULT_FAIL_CLOSED_ON_STALE_MARKET_REGIME)
     self.chk_fail_closed_on_stale_market_regime.setToolTip(Config.TOOLTIPS.get("fail_closed_on_stale_market_regime", ""))
     layout.addWidget(self.chk_fail_closed_on_stale_market_regime, 3, 0, 1, 4)
+
+    layout.addWidget(QLabel("fail-closed 대상 요소:"), 4, 0)
+    self.input_fail_closed_stale_components = QLineEdit()
+    self.input_fail_closed_stale_components.setText(str(Config.DEFAULT_FAIL_CLOSED_STALE_COMPONENTS))
+    self.input_fail_closed_stale_components.setToolTip(Config.TOOLTIPS.get("fail_closed_stale_components", ""))
+    layout.addWidget(self.input_fail_closed_stale_components, 4, 1, 1, 3)
 
     group.setLayout(layout)
     return group

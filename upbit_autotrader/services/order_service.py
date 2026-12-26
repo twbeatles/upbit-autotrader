@@ -25,14 +25,71 @@ class UpbitOrderService:
         STATE_CANCEL: set(),
     }
 
+    #: Orders that share a ticker but exit it use the SELL slot.
+    SELL_SIDES = frozenset({"SELL", "PARTIAL_SELL", "ASK"})
+
     def __init__(self):
+        # Keyed by ``_slot_key(ticker, side)`` ("KRW-BTC::BUY" / "::SELL") so a
+        # BUY wait never blocks the matching SELL exit (ISSUE-002). Ticker-only
+        # lookups keep working when a single slot exists.
         self.pending_orders: Dict[str, Dict[str, Any]] = {}
 
-    def get_pending(self, ticker: str) -> Optional[Dict[str, Any]]:
-        return self.pending_orders.get(ticker)
+    @classmethod
+    def side_group(cls, side: object = "") -> str:
+        return "SELL" if str(side or "").upper() in cls.SELL_SIDES else "BUY"
 
-    def has_pending(self, ticker: str) -> bool:
-        return ticker in self.pending_orders
+    @classmethod
+    def slot_key(cls, ticker: str, side: Optional[str] = None) -> str:
+        base = str(ticker or "").strip()
+        if side is None:
+            return base
+        return f"{base}::{cls.side_group(side)}"
+
+    @staticmethod
+    def base_ticker(slot_or_ticker: str) -> str:
+        return str(slot_or_ticker or "").split("::")[0]
+
+    def _slots_of(self, ticker: str) -> Dict[str, Dict[str, Any]]:
+        base = str(ticker or "").strip()
+        return {
+            key: pending
+            for key, pending in self.pending_orders.items()
+            if self.base_ticker(key) == base
+        }
+
+    def get_pending(self, ticker: str, side: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        if side is not None:
+            return self.pending_orders.get(self.slot_key(ticker, side))
+        slots = self._slots_of(ticker)
+        if not slots:
+            return None
+        buy_key = self.slot_key(ticker, "BUY")
+        if buy_key in slots:
+            return slots[buy_key]
+        return next(iter(slots.values()))
+
+    def has_pending(self, ticker: str, side: Optional[str] = None) -> bool:
+        if side is not None:
+            return self.slot_key(ticker, side) in self.pending_orders
+        return bool(self._slots_of(ticker))
+
+    def pending_base_tickers(self) -> set:
+        return {self.base_ticker(key) for key in self.pending_orders.keys()}
+
+    def restore_pending_orders(self, mapping: Optional[Dict[str, Dict[str, Any]]]) -> None:
+        """Reload persisted pendings, migrating legacy ticker keys to slots."""
+        restored: Dict[str, Dict[str, Any]] = {}
+        for key, pending in dict(mapping or {}).items():
+            if not isinstance(pending, dict):
+                continue
+            base = self.base_ticker(key)
+            slot_side = pending.get("side_group") or pending.get("side")
+            slot = key if "::" in str(key) else self.slot_key(base, slot_side)
+            record = dict(pending)
+            record.setdefault("ticker", base)
+            record.setdefault("side_group", self.side_group(record.get("side")))
+            restored[slot] = record
+        self.pending_orders = restored
 
     def mark_pending(
         self,
@@ -47,7 +104,10 @@ class UpbitOrderService:
     ) -> None:
         now = datetime.datetime.now()
         lifecycle_state = self.STATE_SUBMITTED
-        self.pending_orders[ticker] = {
+        base = str(ticker or "").strip()
+        self.pending_orders[self.slot_key(base, side)] = {
+            "ticker": base,
+            "side_group": self.side_group(side),
             "side": side,
             "uuid": uuid,
             "identifier": str(identifier or ""),
@@ -68,29 +128,36 @@ class UpbitOrderService:
             "needs_manual_review": False,
         }
 
-    def clear_pending(self, ticker: str) -> None:
-        self.pending_orders.pop(ticker, None)
+    def clear_pending(self, ticker: str, side: Optional[str] = None) -> None:
+        if side is not None:
+            self.pending_orders.pop(self.slot_key(ticker, side), None)
+            return
+        for key in [k for k in self.pending_orders.keys() if self.base_ticker(k) == str(ticker or "").strip()]:
+            self.pending_orders.pop(key, None)
 
     def clear_pending_if_uuid(self, ticker: str, uuid: str) -> bool:
-        pending = self.pending_orders.get(ticker)
-        if not pending:
-            return False
-        if str(pending.get("uuid")) != str(uuid):
-            return False
-        self.pending_orders.pop(ticker, None)
-        return True
+        for key in [k for k in self.pending_orders.keys() if self.base_ticker(k) == str(ticker or "").strip()]:
+            pending = self.pending_orders.get(key)
+            if pending and str(pending.get("uuid")) == str(uuid):
+                self.pending_orders.pop(key, None)
+                return True
+        return False
 
     def clear_pending_if_identifier(self, ticker: str, identifier: str) -> bool:
-        pending = self.pending_orders.get(ticker)
-        if not pending:
-            return False
-        if str(pending.get("identifier")) != str(identifier):
-            return False
-        self.pending_orders.pop(ticker, None)
-        return True
+        for key in [k for k in self.pending_orders.keys() if self.base_ticker(k) == str(ticker or "").strip()]:
+            pending = self.pending_orders.get(key)
+            if pending and str(pending.get("identifier")) == str(identifier):
+                self.pending_orders.pop(key, None)
+                return True
+        return False
 
-    def update_pending(self, ticker: str, **fields: Any) -> Optional[Dict[str, Any]]:
-        pending = self.pending_orders.get(ticker)
+    def update_pending(
+        self, ticker: str, *args: Any, side: Optional[str] = None, **fields: Any
+    ) -> Optional[Dict[str, Any]]:
+        # NOTE: legacy callers passed the uuid positionally
+        # (``update_pending(ticker, uuid)``); it is ignored, the uuid in the
+        # record stays authoritative.
+        pending = self.get_pending(ticker, side=side)
         if not pending:
             return None
         pending.update(fields)
@@ -101,17 +168,17 @@ class UpbitOrderService:
         return dict(self.pending_orders)
 
     def get_pending_by_uuid(self, uuid: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-        for ticker, pending in self.pending_orders.items():
+        for key, pending in self.pending_orders.items():
             if str(pending.get("uuid")) == str(uuid):
-                return ticker, pending
+                return self.base_ticker(key), pending
         return None, None
 
     def get_pending_by_identifier(self, identifier: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
         if not identifier:
             return None, None
-        for ticker, pending in self.pending_orders.items():
+        for key, pending in self.pending_orders.items():
             if str(pending.get("identifier")) == str(identifier):
-                return ticker, pending
+                return self.base_ticker(key), pending
         return None, None
 
     def transition_pending(
@@ -121,8 +188,9 @@ class UpbitOrderService:
         reason: str = "",
         metadata: Optional[Dict[str, Any]] = None,
         timestamp: Optional[datetime.datetime] = None,
+        side: Optional[str] = None,
     ) -> bool:
-        pending = self.pending_orders.get(ticker)
+        pending = self.get_pending(ticker, side=side)
         if not pending:
             return False
 
@@ -171,7 +239,7 @@ class UpbitOrderService:
         krw_amount: float,
         pending_meta: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-        pending = self.get_pending(ticker)
+        pending = self.get_pending(ticker, side="BUY")
         if pending:
             return False, None, f"이미 {pending['side']} 주문이 대기 중입니다."
 
@@ -186,6 +254,7 @@ class UpbitOrderService:
                 source=meta.get("source", ""),
                 reserved_krw=meta.get("reserved_krw", 0.0),
                 retry_count=meta.get("retry_count", 0),
+                identifier=str(meta.get("identifier", "") or ""),
             )
             return True, result, ""
         return False, result, "매수 주문 응답이 비정상입니다."
@@ -198,7 +267,7 @@ class UpbitOrderService:
         side: str = "SELL",
         pending_meta: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-        pending = self.get_pending(ticker)
+        pending = self.get_pending(ticker, side="SELL")
         if pending:
             return False, None, f"이미 {pending['side']} 주문이 대기 중입니다."
 
@@ -213,6 +282,7 @@ class UpbitOrderService:
                 source=meta.get("source", ""),
                 reserved_krw=meta.get("reserved_krw", 0.0),
                 retry_count=meta.get("retry_count", 0),
+                identifier=str(meta.get("identifier", "") or ""),
             )
             return True, result, ""
         return False, result, "매도 주문 응답이 비정상입니다."

@@ -81,6 +81,8 @@ class TraderTradingController(ControllerTypeBase):
     _handle_session_mismatch_terminal = _lifecycle_ops._handle_session_mismatch_terminal
     _ops_alert = _lifecycle_ops._ops_alert
     _next_trading_session = _lifecycle_ops._next_trading_session
+    _auto_recover_open_orders_enabled = _lifecycle_ops._auto_recover_open_orders_enabled
+    _recover_exchange_open_orders = _lifecycle_ops._recover_exchange_open_orders
 
     _get_toggle_value = _strategy_config_ops._get_toggle_value
     _get_spin_value = _strategy_config_ops._get_spin_value
@@ -151,6 +153,10 @@ class TraderTradingController(ControllerTypeBase):
     _api_get_balance = _order_api_ops._api_get_balance
     _api_get_balances = _order_api_ops._api_get_balances
     _api_get_order_chance = _order_api_ops._api_get_order_chance
+    _api_get_orders_by_uuids = _order_api_ops._api_get_orders_by_uuids
+    _api_get_open_orders = _order_api_ops._api_get_open_orders
+    _create_order_confirm_first = _order_api_ops._create_order_confirm_first
+    _find_order_by_identifier = _order_api_ops._find_order_by_identifier
     _api_cancel_order = _order_api_ops._api_cancel_order
     _api_cancel_open_orders = _order_api_ops._api_cancel_open_orders
     _api_cancel_and_new_order = _order_api_ops._api_cancel_and_new_order
@@ -174,6 +180,8 @@ class TraderTradingController(ControllerTypeBase):
 
     calculate_entry_score = _signal_ops.calculate_entry_score
     on_price_update = _signal_ops.on_price_update
+    _evaluate_stale_sell_only = _signal_ops._evaluate_stale_sell_only
+    _fetch_stale_fallback_price = _signal_ops._fetch_stale_fallback_price
     _check_buy_condition = _signal_ops._check_buy_condition
     _check_sell_condition = _signal_ops._check_sell_condition
 
@@ -374,6 +382,16 @@ class TraderTradingController(ControllerTypeBase):
             datetime=datetime,
         )
         return _manual_review_ops.resolve_selected_manual_review(self)
+
+    def cancel_and_resolve_selected_manual_review(self):
+        _manual_review_ops.bind_runtime(
+            Config=Config,
+            QColor=QColor,
+            QMessageBox=QMessageBox,
+            QTableWidgetItem=QTableWidgetItem,
+            datetime=datetime,
+        )
+        return _manual_review_ops.cancel_and_resolve_selected_manual_review(self)
 
     def apply_preset(self, preset_type):
         if preset_type in Config.DEFAULT_PRESETS:

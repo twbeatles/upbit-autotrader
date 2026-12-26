@@ -1,6 +1,6 @@
 # Upbit Pro Algo-Trader v2.7 Dependencies
-# Verified 2026-10-14 on Python 3.15: all pins are PyPI LATEST,
-# full suite 229 passed (1 GUI test needs upbit_settings.json present),
+# Verified 2026-12-26 on Python 3.15: all pins are PyPI LATEST,
+# full suite 344 passed, 5 skipped (1 GUI test needs upbit_settings.json present),
 # pyright 0 errors.
 
 # Core Trading & Data

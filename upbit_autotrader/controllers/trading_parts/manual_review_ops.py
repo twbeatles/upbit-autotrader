@@ -31,10 +31,39 @@ def _manual_review_age_text(self, age_sec):
     return f"{hours}h {mins}m"
 
 
+def _side_aware_pending(self, ticker, payload):
+    """payload 속 side로 슬롯을 먼저 찾고, 없으면 uuid/ticker 순으로 찾는다."""
+    payload_pending = dict((payload or {}).get("pending", {}) or {})
+    side = payload_pending.get("side_group") or payload_pending.get("side")
+    uuid = str((payload or {}).get("uuid", "") or payload_pending.get("uuid", "") or "")
+    if not hasattr(self, "order_service"):
+        return None
+    if side:
+        try:
+            found = self.order_service.get_pending(ticker, side=side)
+        except TypeError:
+            found = None
+        if found is not None:
+            return found
+    find_by_uuid = getattr(self.order_service, "get_pending_by_uuid", None)
+    if callable(find_by_uuid) and uuid:
+        try:
+            found_pair: Any = find_by_uuid(uuid)
+            _found_ticker, found = found_pair
+        except Exception:
+            found = None
+        if found is not None:
+            return found
+    try:
+        return self.order_service.get_pending(ticker)
+    except TypeError:
+        return None
+
+
 def _manual_review_pending_state(self, payload):
     pending = dict((payload or {}).get("pending", {}) or {})
     ticker = str((payload or {}).get("ticker", "") or "")
-    live_pending = self.order_service.get_pending(ticker) if hasattr(self, "order_service") else None
+    live_pending = _side_aware_pending(self, ticker, payload)
     base = live_pending if isinstance(live_pending, dict) else pending
     state = str(base.get("lifecycle_state", "") or "").strip()
     if state:
@@ -130,12 +159,9 @@ def requery_selected_manual_review(self):
 
     ticker = str(payload.get("ticker", "") or "")
     uuid = str(payload.get("uuid", "") or "")
-    pending = self.order_service.get_pending(ticker) if hasattr(self, "order_service") else None
-    if (not pending) and hasattr(self.order_service, "get_pending_by_uuid"):
-        pending_ticker, pending_by_uuid = self.order_service.get_pending_by_uuid(uuid)
-        if pending_by_uuid:
-            ticker = str(pending_ticker or ticker)
-            pending = pending_by_uuid
+    pending = _side_aware_pending(self, ticker, payload)
+    if pending is not None:
+        ticker = str(pending.get("ticker") or ticker)
 
     order = self._safe_get_order(uuid) if hasattr(self, "_safe_get_order") else None
     state = str((order or {}).get("state", "")).lower()
@@ -170,31 +196,176 @@ def requery_selected_manual_review(self):
     self.refresh_manual_review_table()
 
 
+def _resolve_manual_review_payload(self, key):
+    """큐 항목을 꺼내 (ticker, uuid, pending)을 돌려준다. 없으면 None."""
+    payload = dict(getattr(self, "_manual_review_queue", {}).get(key, {}) or {})
+    if not payload:
+        self.log(f"[WARN] 선택한 수동검토 항목을 찾을 수 없습니다: {key}")
+        return None
+    ticker = str(payload.get("ticker", "") or "")
+    uuid = str(payload.get("uuid", "") or "")
+    pending = _side_aware_pending(self, ticker, payload)
+    if pending is not None:
+        ticker = str(pending.get("ticker") or ticker)
+    return payload, ticker, uuid, pending
+
+
+def _pop_manual_review_entry(self, key):
+    queue = getattr(self, "_manual_review_queue", None)
+    if isinstance(queue, dict):
+        queue.pop(key, None)
+    if hasattr(self, "_mark_reconciliation_dirty"):
+        self._mark_reconciliation_dirty()
+
+
 def resolve_selected_manual_review(self):
+    """해제 = 재조회 후 분기(ISSUE-003).
+
+    terminal(done/cancel)이면 reconcile로 이어 pending을 정리하고,
+    미확인(wait/unknown)이면 pending을 유지한 채 큐에서만 뺀다.
+    """
     key = self._selected_manual_review_key()
     if not key:
         _notify_or_fallback(self, "warning", "알림", "해제할 수동검토 항목을 선택해주세요.", fallback=lambda: QMessageBox.information(self, "알림", "해제할 수동검토 항목을 선택해주세요."))
         return
-    payload = dict(getattr(self, "_manual_review_queue", {}).get(key, {}) or {})
-    if not payload:
-        self.log(f"[WARN] 선택한 수동검토 항목을 찾을 수 없습니다: {key}")
+    resolved = _resolve_manual_review_payload(self, key)
+    if resolved is None:
         return
+    payload, ticker, uuid, pending = resolved
+    pending_side = None
+    if isinstance(pending, dict):
+        pending_side = pending.get("side_group") or pending.get("side")
 
-    ticker = str(payload.get("ticker", "") or "")
-    uuid = str(payload.get("uuid", "") or "")
-    pending = self.order_service.get_pending(ticker) if hasattr(self, "order_service") else None
-    self._manual_review_queue.pop(key, None)
-    self._mark_reconciliation_dirty()
+    order = None
+    safe_get = getattr(self, "_safe_get_order", None)
+    if callable(safe_get) and uuid:
+        try:
+            order = safe_get(uuid)
+        except Exception:
+            order = None
+    state = str((order or {}).get("state", "")).lower() if isinstance(order, dict) else ""
+    queued_pending = dict(payload.get("pending", {}) or {})
+
+    _pop_manual_review_entry(self, key)
+    if state in ("done", "cancel") and pending is not None:
+        transition = getattr(self, "_transition_pending", None)
+        if callable(transition):
+            try:
+                transition(ticker, state, reason="manual_review_resolve_terminal", metadata={"uuid": uuid, "queue_key": key}, side=pending_side)
+            except TypeError:
+                transition(ticker, state, reason="manual_review_resolve_terminal", metadata={"uuid": uuid, "queue_key": key})
+        reconcile = getattr(self, "_reconcile_terminal_pending", None)
+        if callable(reconcile):
+            try:
+                reconcile(ticker, pending)
+            except Exception as exc:
+                self.log(f"[WARN] [{ticker}] 수동검토 해제 후 reconcile 실패: {exc}")
+        self._emit_order_lifecycle_event(
+            "manual_review_resolved",
+            ticker=ticker,
+            uuid=uuid,
+            session_id=int((pending or queued_pending).get("session_id", 0) or 0),
+            state_from=str((pending or queued_pending).get("lifecycle_state", "manual_review")),
+            state_to=state,
+            reason="manual_review_resolve_terminal",
+            source=str((pending or queued_pending).get("source", "")),
+            metadata={"queue_key": key, "last_known_state": state},
+        )
+        self.log(f"✅ [{ticker}] 수동검토 해제 완료 (거래소 {state} 확인 → pending 정리)")
+    else:
+        self._emit_order_lifecycle_event(
+            "manual_review_resolved",
+            ticker=ticker,
+            uuid=uuid,
+            session_id=int((pending or queued_pending).get("session_id", 0) or 0),
+            state_from=str((pending or queued_pending).get("lifecycle_state", "manual_review")),
+            state_to=str((pending or queued_pending).get("lifecycle_state", "")),
+            reason="manual_review_queue_resolved_pending_kept",
+            source=str((pending or queued_pending).get("source", "")),
+            metadata={"queue_key": key, "last_known_state": state or "unknown"},
+        )
+        warn_msg = f"[{ticker}] 수동검토 큐에서 제거했습니다 (pending 유지 — 거래소 상태: {state or '미확인'})"
+        self.log(f"✅ {warn_msg}")
+        _notify_or_fallback(
+            self,
+            "warning",
+            "알림",
+            f"{warn_msg}\n주문을 취소하려면 '취소 후 해제'를 사용하세요.",
+            fallback=lambda: self.log(warn_msg),
+        )
+    self.refresh_manual_review_table()
+
+
+def cancel_and_resolve_selected_manual_review(self):
+    """'취소 후 해제': 거래소 취소 → terminal이면 reconcile → 큐 제거(ISSUE-003)."""
+    key = self._selected_manual_review_key()
+    if not key:
+        _notify_or_fallback(self, "warning", "알림", "해제할 수동검토 항목을 선택해주세요.", fallback=lambda: QMessageBox.information(self, "알림", "해제할 수동검토 항목을 선택해주세요."))
+        return
+    resolved = _resolve_manual_review_payload(self, key)
+    if resolved is None:
+        return
+    payload, ticker, uuid, pending = resolved
+    pending_side = None
+    if isinstance(pending, dict):
+        pending_side = pending.get("side_group") or pending.get("side")
+    queued_pending = dict(payload.get("pending", {}) or {})
+
+    cancel_fn = getattr(self, "_api_cancel_order", None)
+    if callable(cancel_fn) and uuid:
+        try:
+            cancel_fn(uuid)
+        except Exception as exc:
+            self.log(f"[WARN] [{ticker}] 수동검토 주문 취소 실패: {exc}")
+
+    order = None
+    safe_get = getattr(self, "_safe_get_order", None)
+    if callable(safe_get) and uuid:
+        try:
+            order = safe_get(uuid)
+        except Exception:
+            order = None
+    state = str((order or {}).get("state", "")).lower() if isinstance(order, dict) else ""
+
+    _pop_manual_review_entry(self, key)
+    if state in ("done", "cancel") and pending is not None:
+        transition = getattr(self, "_transition_pending", None)
+        if callable(transition):
+            try:
+                transition(ticker, state, reason="manual_review_cancel_resolve_terminal", metadata={"uuid": uuid, "queue_key": key}, side=pending_side)
+            except TypeError:
+                transition(ticker, state, reason="manual_review_cancel_resolve_terminal", metadata={"uuid": uuid, "queue_key": key})
+        reconcile = getattr(self, "_reconcile_terminal_pending", None)
+        if callable(reconcile):
+            try:
+                reconcile(ticker, pending)
+            except Exception as exc:
+                self.log(f"[WARN] [{ticker}] 취소 후 해제 reconcile 실패: {exc}")
+        self.log(f"✅ [{ticker}] 주문 취소 후 해제 완료 (거래소 {state} 확인)")
+    else:
+        clear_if_uuid = getattr(getattr(self, "order_service", None), "clear_pending_if_uuid", None)
+        cleared = False
+        if callable(clear_if_uuid) and uuid:
+            try:
+                cleared = bool(clear_if_uuid(ticker, uuid))
+            except Exception:
+                cleared = False
+        release = getattr(self, "_release_reserved_krw", None)
+        if callable(release) and str(pending_side or "").upper() == "BUY":
+            try:
+                release(ticker)
+            except Exception:
+                pass
+        self.log(f"✅ [{ticker}] 주문 취소 요청 후 해제 완료 (pending 정리: {cleared}, 거래소 상태: {state or '미확인'})")
     self._emit_order_lifecycle_event(
         "manual_review_resolved",
         ticker=ticker,
         uuid=uuid,
-        session_id=int((pending or payload.get("pending", {})).get("session_id", 0) or 0),
-        state_from=str((pending or payload.get("pending", {})).get("lifecycle_state", "manual_review")),
-        state_to=str((pending or payload.get("pending", {})).get("lifecycle_state", "")),
-        reason="manual_review_queue_resolved",
-        source=str((pending or payload.get("pending", {})).get("source", "")),
-        metadata={"queue_key": key, "queue_only": True},
+        session_id=int((pending or queued_pending).get("session_id", 0) or 0),
+        state_from=str((pending or queued_pending).get("lifecycle_state", "manual_review")),
+        state_to=state,
+        reason="manual_review_cancel_resolved",
+        source=str((pending or queued_pending).get("source", "")),
+        metadata={"queue_key": key, "last_known_state": state or "unknown"},
     )
-    self.log(f"✅ [{ticker}] 수동검토 큐 해제 완료 (pending 유지)")
     self.refresh_manual_review_table()

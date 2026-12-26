@@ -115,6 +115,12 @@ COMMON_FIELD_SPECS: tuple[FieldSpec, ...] = (
         "check",
         _cfg("DEFAULT_FAIL_CLOSED_ON_STALE_MARKET_REGIME"),
     ),
+    FieldSpec(
+        "fail_closed_stale_components",
+        "input_fail_closed_stale_components",
+        "text",
+        _cfg("DEFAULT_FAIL_CLOSED_STALE_COMPONENTS"),
+    ),
     FieldSpec("weight_rebalance_daily", "chk_weight_rebalance_daily", "check", _cfg("DEFAULT_WEIGHT_REBALANCE_DAILY")),
     FieldSpec("weight_min", "spin_weight_min", "spin", _cfg("DEFAULT_WEIGHT_MIN")),
     FieldSpec("weight_max", "spin_weight_max", "spin", _cfg("DEFAULT_WEIGHT_MAX")),
