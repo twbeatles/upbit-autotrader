@@ -63,12 +63,12 @@ def build_risk_group(self):
     self.chk_risk_include_external_holdings.setToolTip(Config.TOOLTIPS.get("risk_include_external_holdings", ""))
     layout.addWidget(self.chk_risk_include_external_holdings, 5, 0, 1, 2)
 
-    self.chk_manual_review_on_timeout = QCheckBox("타임아웃 unresolved 시 수동검토 큐 적재")
+    self.chk_manual_review_on_timeout = QCheckBox("체결 미확인 주문을 수동검토 큐에 등록")
     self.chk_manual_review_on_timeout.setChecked(Config.DEFAULT_MANUAL_REVIEW_ON_TIMEOUT)
     self.chk_manual_review_on_timeout.setToolTip(Config.TOOLTIPS.get("manual_review_on_timeout", ""))
     layout.addWidget(self.chk_manual_review_on_timeout, 5, 2, 1, 2)
 
-    layout.addWidget(QLabel("가격피드 stale(초):"), 6, 0)
+    layout.addWidget(QLabel("시세 지연 기준(초):"), 6, 0)
     self.spin_price_feed_stale_sec = QSpinBox()
     self.spin_price_feed_stale_sec.setRange(5, 120)
     self.spin_price_feed_stale_sec.setValue(int(Config.DEFAULT_PRICE_FEED_STALE_SEC))

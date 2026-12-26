@@ -23,6 +23,11 @@
 - Private WebSocket `myAsset` 실시간 잔고 테이블 즉각 반영 연동
 - Orderbook Guard(호가 스프레드/깊이) 실시간 매수 진입 파이프라인 안전 결합
 
+## 2026-12 UI/UX 개선
+
+- 주문 티켓 단일화, 수량 8자리, LIVE/PAPER 배지 동기화, 최우선 호가 표시 등 화면 결함 24건 반영
+- 기록: `specs/001-ui-ux-overhaul/` (`plan.md` 점검 결과, `followups.md` 남은 과제)
+
 ## 현재 기준 문서
 
 - `README.md`: 사용자 실행, 검증, 운영 안내

@@ -1,5 +1,7 @@
 """Top dashboard: credentials, equity summary, connection status + statistics tab."""
 
+import datetime
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QGridLayout,
@@ -8,53 +10,58 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QStyle,
     QWidget,
 )
 
 from upbit_autotrader.ui import design_tokens as tokens
 from upbit_autotrader.ui.components.status_badge import set_status_badge
+from upbit_autotrader.ui.formatting import format_regime_status
+
+
+def _now_text() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def create_dashboard(self):
-    group_dash = QGroupBox("Trading Dashboard")
+    group_dash = QGroupBox("계좌")
     layout_dash = QHBoxLayout()
-    layout_dash.setSpacing(tokens.SPACE_MD)
+    layout_dash.setSpacing(tokens.SPACE_SM)
 
-    layout_dash.addWidget(QLabel("Access:"))
+    label_access = QLabel("Access Key")
+    layout_dash.addWidget(label_access)
     self.input_access = QLineEdit()
+    label_access.setBuddy(self.input_access)
+    self.input_access.setAccessibleName("Access Key")
     self.input_access.setEchoMode(QLineEdit.EchoMode.Password)
-    self.input_access.setMinimumWidth(120)
-    self.input_access.setPlaceholderText("Access Key")
+    self.input_access.setMinimumWidth(72)
+    self.input_access.setPlaceholderText("키 입력")
     layout_dash.addWidget(self.input_access)
 
-    layout_dash.addWidget(QLabel("Secret:"))
+    label_secret = QLabel("Secret Key")
+    layout_dash.addWidget(label_secret)
     self.input_secret = QLineEdit()
+    label_secret.setBuddy(self.input_secret)
+    self.input_secret.setAccessibleName("Secret Key")
     self.input_secret.setEchoMode(QLineEdit.EchoMode.Password)
-    self.input_secret.setMinimumWidth(120)
-    self.input_secret.setPlaceholderText("Secret Key")
+    self.input_secret.setMinimumWidth(72)
+    self.input_secret.setPlaceholderText("키 입력")
     layout_dash.addWidget(self.input_secret)
 
     self.btn_login = QPushButton("시스템 접속")
     self.btn_login.setObjectName("loginBtn")
     self.btn_login.setProperty("primary", True)
-    try:
-        self.btn_login.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
-        )
-    except Exception:
-        pass
-    self.btn_login.setMinimumSize(100, tokens.CONTROL_HEIGHT_MD)
     self.btn_login.clicked.connect(self.login)
     layout_dash.addWidget(self.btn_login)
 
-    layout_dash.addSpacing(tokens.SPACE_LG)
+    layout_dash.addSpacing(tokens.SPACE_XS)
     self.lbl_balance = QLabel("주문가능금액: 0 원")
     self.lbl_balance.setObjectName("depositLabel")
+    self.lbl_balance.setProperty("role", "metric")
     layout_dash.addWidget(self.lbl_balance)
 
     self.lbl_total_profit = QLabel("당일 실현손익: 0 원")
     self.lbl_total_profit.setObjectName("profitLabel")
+    self.lbl_total_profit.setProperty("role", "metric")
     layout_dash.addWidget(self.lbl_total_profit)
     layout_dash.addStretch(1)
 
@@ -97,7 +104,8 @@ def create_statistics_tab(self):
 
     btn_reset = QPushButton("통계 초기화")
     btn_reset.clicked.connect(self.reset_statistics)
-    layout.addWidget(btn_reset, 1, 0, 1, 4)
+    btn_reset.setToolTip("총 거래 횟수, 승률, 실현손익 집계를 0으로 되돌립니다. 거래 내역은 유지됩니다.")
+    layout.addWidget(btn_reset, 1, 0, Qt.AlignmentFlag.AlignLeft)
     layout.setRowStretch(2, 1)
     return widget
 
@@ -115,17 +123,17 @@ def create_statusbar(self):
         row = QHBoxLayout(strip)
         row.setContentsMargins(tokens.SPACE_MD, tokens.SPACE_XS, tokens.SPACE_MD, tokens.SPACE_XS)
         row.setSpacing(tokens.SPACE_XS)
-        self.status_time = QLabel()
+        self.status_time = QLabel(_now_text())
         row.addWidget(self.status_time)
         row.addWidget(QLabel(" | "))
         self.status_trading = QLabel("대기 중")
         set_status_badge(self.status_trading, "warning")
         row.addWidget(self.status_trading)
         row.addWidget(QLabel(" | "))
-        self.status_realtime = QLabel("실시간: 비활성")
+        self.status_realtime = QLabel("실시간 시세: 비활성")
         row.addWidget(self.status_realtime)
         row.addWidget(QLabel(" | "))
-        self.status_market_regime = QLabel("MR: neutral 50.0")
+        self.status_market_regime = QLabel(format_regime_status("neutral", 50.0))
         row.addWidget(self.status_market_regime)
         row.addStretch(1)
         row.addWidget(QLabel("Upbit Pro Algo-Trader v2.7"))
@@ -187,7 +195,7 @@ def create_statusbar(self):
     if self.statusbar is None:
         return
 
-    self.status_time = QLabel()
+    self.status_time = QLabel(_now_text())
     self.statusbar.addWidget(self.status_time)
     self.statusbar.addWidget(QLabel(" | "))
 
@@ -196,10 +204,10 @@ def create_statusbar(self):
     self.statusbar.addWidget(self.status_trading)
 
     self.statusbar.addWidget(QLabel(" | "))
-    self.status_realtime = QLabel("실시간: 비활성")
+    self.status_realtime = QLabel("실시간 시세: 비활성")
     self.statusbar.addWidget(self.status_realtime)
     self.statusbar.addWidget(QLabel(" | "))
-    self.status_market_regime = QLabel("MR: neutral 50.0")
+    self.status_market_regime = QLabel(format_regime_status("neutral", 50.0))
     self.statusbar.addWidget(self.status_market_regime)
 
     self.statusbar.addPermanentWidget(QLabel("Upbit Pro Algo-Trader v2.7"))

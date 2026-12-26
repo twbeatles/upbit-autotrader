@@ -5,10 +5,8 @@ import os
 from typing import Any, cast
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -23,10 +21,15 @@ from PySide6.QtWidgets import (
 
 from upbit_autotrader.controllers._type_support import ControllerTypeBase
 from upbit_autotrader.core.config import Config
+from upbit_autotrader.ui import design_tokens as tokens
+from upbit_autotrader.ui.components.forms import setup_fields
 from upbit_autotrader.ui.components.infobar import (
     notify_or_fallback as _notify_or_fallback,
 )
+from upbit_autotrader.ui.components.tables import TableEmptyOverlay, setup_table
 from upbit_autotrader.ui.file_opener import open_local_path
+from upbit_autotrader.ui.formatting import SIDE_LABELS, format_price
+from upbit_autotrader.ui.theme import trade_color
 
 try:
     from upbit_autotrader.analytics.trading_analytics import UpbitTradingAnalytics
@@ -132,22 +135,26 @@ class TraderHistoryController(ControllerTypeBase):
         """거래 내역 탭 (v2.5 신규)"""
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setSpacing(10)
-        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(tokens.SPACE_SM)
+        layout.setContentsMargins(
+            tokens.PAGE_MARGIN, tokens.SPACE_MD, tokens.PAGE_MARGIN, tokens.SPACE_MD
+        )
         
         # 상단 버튼 영역
         btn_layout = QHBoxLayout()
         
-        self.lbl_history_count = QLabel("📝 총 0건의 거래 기록")
+        self.lbl_history_count = QLabel("총 0건의 거래 기록")
+        self.lbl_history_count.setProperty("role", "title")
         btn_layout.addWidget(self.lbl_history_count)
         
         btn_layout.addStretch(1)
         
-        btn_clear = QPushButton("🗑️ 오늘 기록 삭제")
+        btn_clear = QPushButton("오늘 기록 삭제")
+        btn_clear.setProperty("destructive", True)
         btn_clear.clicked.connect(self.clear_today_history)
         btn_layout.addWidget(btn_clear)
         
-        btn_export = QPushButton("💾 내보내기")
+        btn_export = QPushButton("CSV 내보내기")
         btn_export.clicked.connect(self.export_history)
         btn_layout.addWidget(btn_export)
         
@@ -155,19 +162,18 @@ class TraderHistoryController(ControllerTypeBase):
         
         # 거래 내역 테이블
         self.history_table = QTableWidget()
-        history_cols = ["시간", "코인", "구분", "가격", "금액", "손익", "사유"]
-        self.history_table.setColumnCount(len(history_cols))
-        self.history_table.setHorizontalHeaderLabels(history_cols)
-        header = self.history_table.horizontalHeader()
-        if header is not None:
-            header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.history_table.setAlternatingRowColors(True)
-        self.history_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        vertical_header = self.history_table.verticalHeader()
-        if vertical_header is not None:
-            vertical_header.setDefaultSectionSize(30)
-        
+        setup_table(
+            self.history_table,
+            ["시간", "코인", "구분", "가격", "금액", "손익", "사유"],
+            numeric=(3, 4, 5),
+            centered=(2,),
+        )
+        self.history_table.setAccessibleName("거래 내역")
+        TableEmptyOverlay(
+            self.history_table,
+            "거래 기록이 없습니다",
+            "주문이 체결되면 최근 거래부터 표시됩니다.",
+        )
         layout.addWidget(self.history_table)
         
         # 기존 히스토리 로드
@@ -176,29 +182,37 @@ class TraderHistoryController(ControllerTypeBase):
         return widget
 
     def _load_history_to_table(self):
-        """기존 거래 기록을 테이블에 로드"""
+        """기존 거래 기록을 테이블에 로드 (최신순 표시)"""
         for record in self.trade_history:
             self._add_history_row(record)
-        self.lbl_history_count.setText(f"총 {len(self.trade_history)}건의 거래 기록")
+        self._refresh_history_count()
+
+    def _refresh_history_count(self):
+        label = getattr(self, "lbl_history_count", None)
+        if label is not None:
+            label.setText(f"총 {len(self.trade_history):,}건의 거래 기록")
 
     def create_transfer_tab(self):
         """입출금 내역 탭 (읽기 전용 조회, 자동 출금 없음)"""
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setSpacing(10)
-        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(tokens.SPACE_SM)
+        layout.setContentsMargins(
+            tokens.PAGE_MARGIN, tokens.SPACE_MD, tokens.PAGE_MARGIN, tokens.SPACE_MD
+        )
 
         filter_layout = QHBoxLayout()
-        filter_layout.addWidget(QLabel("통화:"))
+        filter_layout.addWidget(QLabel("통화"))
         self.input_transfer_currency = QLineEdit()
         self.input_transfer_currency.setPlaceholderText("예: BTC (비우면 전체)")
+        self.input_transfer_currency.setMinimumWidth(176)
         filter_layout.addWidget(self.input_transfer_currency)
-        filter_layout.addWidget(QLabel("건수:"))
+        filter_layout.addWidget(QLabel("건수"))
         self.spin_transfer_limit = QSpinBox()
         self.spin_transfer_limit.setRange(1, 100)
         self.spin_transfer_limit.setValue(20)
         filter_layout.addWidget(self.spin_transfer_limit)
-        btn_refresh = QPushButton("🔄 조회")
+        btn_refresh = QPushButton("조회")
         btn_refresh.setToolTip("입금/출금 목록을 거래소에서 조회합니다. (읽기 전용)")
         btn_refresh.clicked.connect(self.refresh_transfer_history)
         filter_layout.addWidget(btn_refresh)
@@ -206,18 +220,23 @@ class TraderHistoryController(ControllerTypeBase):
         layout.addLayout(filter_layout)
 
         self.lbl_transfer_status = QLabel("조회 버튼을 눌러 입출금 내역을 불러오세요.")
+        self.lbl_transfer_status.setProperty("role", "secondary")
         layout.addWidget(self.lbl_transfer_status)
 
         self.transfer_table = QTableWidget()
-        transfer_cols = ["시간", "종류", "통화", "금액", "상태", "TXID"]
-        self.transfer_table.setColumnCount(len(transfer_cols))
-        self.transfer_table.setHorizontalHeaderLabels(transfer_cols)
-        transfer_header = self.transfer_table.horizontalHeader()
-        if transfer_header is not None:
-            transfer_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.transfer_table.setAlternatingRowColors(True)
-        self.transfer_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.transfer_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        setup_table(
+            self.transfer_table,
+            ["시간", "종류", "통화", "금액", "상태", "TXID"],
+            numeric=(3,),
+            centered=(1, 2, 4),
+        )
+        self.transfer_table.setAccessibleName("입출금 내역")
+        TableEmptyOverlay(
+            self.transfer_table,
+            "표시할 입출금 내역이 없습니다",
+            "API에 접속한 뒤 조회하면 입금과 출금이 최신순으로 표시됩니다.",
+        )
+        setup_fields(widget)
         layout.addWidget(self.transfer_table)
         return widget
 
@@ -252,8 +271,8 @@ class TraderHistoryController(ControllerTypeBase):
             self.transfer_table.insertRow(row)
             created = str(raw.get("created_at") or "")[:16].replace("T", " ")
             self.transfer_table.setItem(row, 0, QTableWidgetItem(created or "-"))
-            kind_item = QTableWidgetItem("📥 입금" if entry["side"] == "deposit" else "📤 출금")
-            kind_item.setForeground(QColor("#e63946" if entry["side"] == "deposit" else "#4361ee"))
+            kind_item = QTableWidgetItem("입금" if entry["side"] == "deposit" else "출금")
+            kind_item.setForeground(trade_color("up" if entry["side"] == "deposit" else "down"))
             self.transfer_table.setItem(row, 1, kind_item)
             self.transfer_table.setItem(row, 2, QTableWidgetItem(str(raw.get("currency") or "-")))
             try:
@@ -270,7 +289,8 @@ class TraderHistoryController(ControllerTypeBase):
         today = datetime.datetime.now().date().isoformat()
         reply = QMessageBox.question(self, "확인", 
             f"오늘({today})의 거래 기록을 삭제하시겠습니까?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
         
         if reply == QMessageBox.StandardButton.Yes:
             filtered = []
@@ -481,13 +501,14 @@ class TraderHistoryController(ControllerTypeBase):
         # 히스토리 테이블 업데이트
         if hasattr(self, 'history_table'):
             self._add_history_row(record)
+            self._refresh_history_count()
         
         # 자동 저장
         self._schedule_trade_history_save()
 
     def _add_history_row(self, record):
-        """히스토리 테이블에 행 추가"""
-        row = self.history_table.rowCount()
+        """히스토리 테이블 맨 위에 행 추가 (최신순)"""
+        row = 0
         self.history_table.insertRow(row)
         
         ts = self._parse_record_datetime(record)
@@ -501,21 +522,16 @@ class TraderHistoryController(ControllerTypeBase):
         self.history_table.setItem(row, 0, QTableWidgetItem(ts_text))
         self.history_table.setItem(row, 1, QTableWidgetItem(ticker))
         
-        type_item = QTableWidgetItem(trade_type)
-        if trade_type == 'BUY':
-            type_item.setForeground(QColor("#e63946"))
-        else:
-            type_item.setForeground(QColor("#4361ee"))
+        type_item = QTableWidgetItem(SIDE_LABELS.get(trade_type, trade_type))
+        type_item.setForeground(trade_color("up" if trade_type == "BUY" else "down"))
         self.history_table.setItem(row, 2, type_item)
         
-        self.history_table.setItem(row, 3, QTableWidgetItem(f"{price:,.0f}"))
+        self.history_table.setItem(row, 3, QTableWidgetItem(format_price(price)))
         self.history_table.setItem(row, 4, QTableWidgetItem(f"{amount:,.0f}"))
         
         profit_item = QTableWidgetItem(f"{profit:+,.0f}" if profit else "-")
-        if profit > 0:
-            profit_item.setForeground(QColor("#e63946"))
-        elif profit < 0:
-            profit_item.setForeground(QColor("#4361ee"))
+        if profit:
+            profit_item.setForeground(trade_color("up" if profit > 0 else "down"))
         self.history_table.setItem(row, 5, profit_item)
         
         self.history_table.setItem(row, 6, QTableWidgetItem(record.get('reason', '')))

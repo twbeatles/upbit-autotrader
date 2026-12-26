@@ -31,7 +31,7 @@ from upbit_autotrader.services.settings_store import load_settings as load_setti
 
 class TraderSettingsController(ControllerTypeBase):
     def save_settings(self):
-        """설정 저장"""
+        """설정 저장. API 키까지 모두 저장되면 True."""
         settings = collect_settings_from_specs(self, Config)
         settings["access_key"] = self.input_access.text().strip()
         settings["secret_key"] = self.input_secret.text().strip()
@@ -54,9 +54,11 @@ class TraderSettingsController(ControllerTypeBase):
             if credential_error:
                 self.log(f"[WARN] 설정은 저장됐으나 API 키 암호화 저장 실패: {credential_error}")
             else:
-                self.log("✅ 설정이 저장되었습니다")
+                self.log("설정이 저장되었습니다")
+            return not credential_error
         except Exception as e:
             self.log(f"[ERROR] 설정 저장 실패: {e}")
+            return False
 
     def load_settings(self):
         """설정 불러오기"""
@@ -113,6 +115,8 @@ class TraderSettingsController(ControllerTypeBase):
             self.log("📂 저장된 설정을 불러왔습니다")
             if hasattr(self, "refresh_trade_action_buttons"):
                 self.refresh_trade_action_buttons()
+            if hasattr(self, "refresh_trading_view"):
+                self.refresh_trading_view()
         except Exception as e:
             self.log(f"[WARN] 설정 불러오기 실패: {e}")
 
@@ -221,9 +225,9 @@ class TraderSettingsController(ControllerTypeBase):
     def check_first_run(self):
         """처음 실행 시 가이드 표시"""
         if not os.path.exists(Config.SETTINGS_FILE):
-            reply = QMessageBox.question(self, "환영합니다! 👋",
+            reply = QMessageBox.question(self, "환영합니다",
                 "Upbit Pro Algo-Trader에 오신 것을 환영합니다!\n\n"
-                "처음 사용이시라면 빠른 시작 가이드를 \n"
+                "처음 사용이시라면 빠른 시작 가이드를\n"
                 "확인하시겠습니까?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes)

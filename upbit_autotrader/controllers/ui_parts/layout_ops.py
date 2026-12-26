@@ -8,7 +8,7 @@ Fluent-style shell rules applied (DESKTOP_UI_DESIGN_RULES.md):
   states are part of every page contract)
 """
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStyle,
-    QStyledItemDelegate,
     QTableWidget,
     QTextEdit,
     QVBoxLayout,
@@ -28,6 +27,7 @@ from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui import design_tokens as tokens
 from upbit_autotrader.ui import navigation
 from upbit_autotrader.ui.components.empty_state import EmptyState
+from upbit_autotrader.ui.components.tables import setup_table
 from upbit_autotrader.ui.navigation import NavigationItemPosition
 from upbit_autotrader.ui.theme import configure_fluent_window, configure_main_window
 
@@ -38,13 +38,13 @@ from upbit_autotrader.ui.theme import configure_fluent_window, configure_main_wi
 # Pages: (factory, label, fallback QStyle icon, reference Fluent icon, rail position).
 NAV_LABELS = ("트레이딩", "전략 설정", "고급 설정", "거래 통계", "거래 내역", "입출금", "운영/수동검토")
 TAB_DEFS = (
-    ("create_trading_view", "트레이딩", "SP_ComputerIcon", "HOME", NavigationItemPosition.TOP),
+    ("create_trading_view", "트레이딩", "SP_ComputerIcon", "MARKET", NavigationItemPosition.TOP),
     ("create_strategy_tab", "전략 설정", "SP_FileDialogDetailedView", "ROBOT", NavigationItemPosition.TOP),
-    ("create_advanced_tab", "고급 설정", "SP_FileDialogContentsView", "SETTING", NavigationItemPosition.TOP),
+    ("create_advanced_tab", "고급 설정", "SP_FileDialogContentsView", "EDIT", NavigationItemPosition.TOP),
     ("create_statistics_tab", "거래 통계", "SP_FileDialogInfoView", "PIE_SINGLE", NavigationItemPosition.TOP),
     ("create_history_tab", "거래 내역", "SP_FileDialogListView", "HISTORY", NavigationItemPosition.TOP),
-    ("create_transfer_tab", "입출금", "SP_DialogSaveButton", "SAVE", NavigationItemPosition.TOP),
-    ("create_ops_tab", "운영/수동검토", "SP_ToolBarHorizontalExtensionButton", "COMMAND_PROMPT", NavigationItemPosition.BOTTOM),
+    ("create_transfer_tab", "입출금", "SP_ArrowDown", "SYNC", NavigationItemPosition.TOP),
+    ("create_ops_tab", "운영/수동검토", "SP_ToolBarHorizontalExtensionButton", "CHECKBOX", NavigationItemPosition.BOTTOM),
 )
 
 
@@ -77,24 +77,13 @@ TABLE_COLUMNS = [
 # Numeric columns right-align, the status column centers (rules section 14).
 NUMERIC_COLUMNS = frozenset({1, 2, 3, 5, 6, 7, 8, 9})
 CENTERED_COLUMNS = frozenset({4})
+ROW_BUTTON_COLUMNS = (10, 11)
+# Peak return gives way first when space runs out; names and prices never do.
+FLEXIBLE_COLUMN = 8
+ROW_BUTTON_WIDTH = 60
 
-
-class HoldingsAlignDelegate(QStyledItemDelegate):
-    """Column alignment for the holdings table (no per-cell changes needed)."""
-
-    def initStyleOption(self, option, index) -> None:
-        super().initStyleOption(option, index)
-        if option is None:
-            return
-        col = index.column() if index is not None else -1
-        if col in NUMERIC_COLUMNS:
-            option.displayAlignment = (
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            )
-        elif col in CENTERED_COLUMNS:
-            option.displayAlignment = (
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
-            )
+NAV_EXPAND_WIDTH = 184
+NAV_LABEL_MIN_WINDOW_WIDTH = 1120
 
 
 def _tab_icon(widget: QWidget, name: str):
@@ -120,11 +109,9 @@ def init_ui(self):
 
     if _is_fluent_window(self):
         _register_pages(self, fluent=True)
-        try:
-            self.navigationInterface.setExpandWidth(200)
-            self.navigationInterface.expand()
-        except Exception:
-            pass
+        self.navigationInterface.setExpandWidth(NAV_EXPAND_WIDTH)
+        # The panel measures the shown window, so expand after the first layout.
+        QTimer.singleShot(0, self, lambda: expand_navigation(self))
     else:
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -160,17 +147,25 @@ def init_ui(self):
     self.refresh_table_empty_state()
 
 
-def _build_trading_page(self, view: QWidget) -> QWidget:
-    """Trading page: dashboard + scrollable view + monitoring splitter.
+def expand_navigation(self) -> None:
+    """Show page labels when the window leaves enough room for the content."""
+    if self.width() < NAV_LABEL_MIN_WINDOW_WIDTH:
+        return
+    self.navigationInterface.expand(useAni=False)
 
-    The view keeps its natural height inside a scroll area and the
-    holdings/log splitter owns a fixed minimum below it, so dense ticket
-    controls can never be crushed into each other on short windows.
+
+def _build_trading_page(self, view: QWidget) -> QWidget:
+    """Trading page: dashboard + trading view + monitoring splitter.
+
+    The ticket scrolls inside its own pane on short windows; chart, orders
+    and holdings stay visible together from the minimum window size up.
     """
     page = QWidget()
     layout = QVBoxLayout(page)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(tokens.SECTION_GAP)
+    layout.setContentsMargins(
+        tokens.SPACE_MD, tokens.SPACE_XS, tokens.SPACE_MD, tokens.SPACE_XS
+    )
+    layout.setSpacing(tokens.SPACE_XS)
 
     dashboard = self.create_dashboard()
     dashboard.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -179,16 +174,13 @@ def _build_trading_page(self, view: QWidget) -> QWidget:
     splitter = QSplitter(Qt.Orientation.Vertical)
     splitter.setChildrenCollapsible(False)
 
-    view_scroll = navigation.wrap_scrollable(view)
-    view_scroll.setMinimumHeight(360)
-    splitter.addWidget(view_scroll)
-
-    monitor = self.create_splitter()
-    monitor.setMinimumHeight(280)
-    splitter.addWidget(monitor)
-    splitter.setStretchFactor(0, 3)
-    splitter.setStretchFactor(1, 2)
-    splitter.setSizes([560, 340])
+    view.setMinimumHeight(300)
+    splitter.addWidget(view)
+    splitter.addWidget(self.create_splitter())
+    splitter.setHandleWidth(tokens.SPACE_XS)
+    splitter.setStretchFactor(0, 2)
+    splitter.setStretchFactor(1, 1)
+    splitter.setSizes([460, 220])
     layout.addWidget(splitter, 1)
     return page
 
@@ -276,32 +268,32 @@ def create_splitter(self):
 
     table_stack = QStackedWidget()
     self.table = QTableWidget()
-    self.table.setColumnCount(len(TABLE_COLUMNS))
-    self.table.setHorizontalHeaderLabels(TABLE_COLUMNS)
+    setup_table(
+        self.table,
+        TABLE_COLUMNS,
+        numeric=NUMERIC_COLUMNS,
+        centered=CENTERED_COLUMNS,
+        fit=set(range(ROW_BUTTON_COLUMNS[0])) - {FLEXIBLE_COLUMN},
+    )
     header = self.table.horizontalHeader()
-    if header is not None:
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
-    self.table.setItemDelegate(HoldingsAlignDelegate(self.table))
-    self.table.setAlternatingRowColors(True)
-    self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-    self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    self.table.setMinimumHeight(200)
-    vertical_header = self.table.verticalHeader()
-    if vertical_header is not None:
-        vertical_header.setDefaultSectionSize(35)
+    for column in ROW_BUTTON_COLUMNS:
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(column, ROW_BUTTON_WIDTH)
+    self.table.setAccessibleName("감시 및 보유 종목")
+    self.table.setMinimumHeight(104)
     table_stack.addWidget(self.table)
 
     self.table_empty_state = EmptyState(
         "표시할 종목이 없습니다",
-        "전략을 시작하면 감시 종목과 보유 현황이 여기에 표시됩니다.",
+        "전략 설정에서 매매를 시작하면 감시 종목과 보유 현황이 표시됩니다.",
     )
     table_stack.addWidget(self.table_empty_state)
     table_stack.setCurrentWidget(self.table)
     self.table_stack = table_stack
 
     self.log_text = QTextEdit()
-    self.log_text.setMinimumHeight(150)
+    self.log_text.setMinimumHeight(56)
+    self.log_text.setAccessibleName("시스템 로그")
     self.log_text.setReadOnly(True)
     self.log_text.setPlaceholderText("로그가 여기에 표시됩니다...")
     document = self.log_text.document()
@@ -312,7 +304,7 @@ def create_splitter(self):
     splitter.addWidget(self.log_text)
     splitter.setStretchFactor(0, 3)
     splitter.setStretchFactor(1, 1)
-    splitter.setSizes([400, 200])
+    splitter.setSizes([150, 80])
     return splitter
 
 

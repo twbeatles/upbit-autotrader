@@ -10,6 +10,7 @@ from upbit_autotrader.execution.execution_model import (
     plan_execution,
 )
 from upbit_autotrader.strategies.meta_signal import StrategyPerformanceTracker
+from upbit_autotrader.ui.formatting import format_price
 
 from .validation import (
     _market_regime_fields_dict,
@@ -78,7 +79,7 @@ def execute_sell(self, ticker, reason):
                     **market_regime_fields,
                 )
             info["state"] = "매도주문중"
-            self.set_table_item(info["row"], 4, "⏳ 매도주문중", "#ffc107")
+            self.set_table_item(info["row"], 4, "매도주문중", "#ffc107")
             self.log(f"📤 [{ticker}] 매도 주문: {qty:.8f} ({reason})")
             self.logger.info(f"매도 주문: {ticker} {qty:.8f} ({reason})")
             QTimer.singleShot(2000, lambda t=ticker, u=result["uuid"], r=reason, s=session_id: self.check_sell_execution(t, u, r, retry_count=0, session_id=s))
@@ -428,10 +429,10 @@ def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=N
                 self.set_table_item(info["row"], 4, "보유중", "#00b4d8")
             qty_item = info.get("ui_items", {}).get("qty")
             if qty_item is not None:
-                qty_item.setText("0.00000000" if terminal_full_exit else f"{remaining_qty:.8f}")
+                qty_item.setText("-" if terminal_full_exit else f"{remaining_qty:.8f}")
             buy_price_item = info.get("ui_items", {}).get("buy_price")
             if buy_price_item is not None:
-                buy_price_item.setText("-" if terminal_full_exit else f"{float(info.get('buy_price', 0.0) or 0.0):,.0f}")
+                buy_price_item.setText("-" if terminal_full_exit else format_price(info.get("buy_price")))
             invest_item = info.get("ui_items", {}).get("invest")
             if invest_item is not None:
                 invest_item.setText("-" if terminal_full_exit else f"{float(info.get('invest_amt', 0.0) or 0.0):,.0f}")

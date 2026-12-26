@@ -40,11 +40,11 @@ def execute_batch_sell(self):
     total_value = sum(h['value'] for h in holdings)
     
     # 1차 확인
-    reply = QMessageBox.warning(self, "⚠️ 일괄 매도 확인", 
+    reply = QMessageBox.warning(self, "일괄 매도 확인", 
         f"정말로 모든 보유 코인을 매도하시겠습니까?\n\n"
         f"【보유 코인 목록】\n{holdings_text}\n\n"
-        f"📊 총 예상 금액: {total_value:,.0f}원\n\n"
-        f"⚠️ 이 작업은 취소할 수 없습니다!",
+        f"총 예상 금액: {total_value:,.0f}원\n\n"
+        f"이 작업은 취소할 수 없습니다.",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No)
     
@@ -52,7 +52,7 @@ def execute_batch_sell(self):
         return
     
     # 2차 확인 - 코인 개수 입력
-    text, ok = QInputDialog.getText(self, "🔐 2차 확인", 
+    text, ok = QInputDialog.getText(self, "2차 확인", 
         f"매도할 코인 개수 '{len(holdings)}'를 입력하세요:")
     
     if not ok or text.strip() != str(len(holdings)):
@@ -185,12 +185,12 @@ def execute_batch_buy(self):
     
     # 1차 확인
     coins_text_display = "\n".join([f"  • {c}: {invest_per_coin:,.0f}원" for c in coins])
-    reply = QMessageBox.warning(self, "⚠️ 일괄 매수 확인",
+    reply = QMessageBox.warning(self, "일괄 매수 확인",
         f"정말로 아래 코인들을 매수하시겠습니까?\n\n"
         f"【매수 계획】\n{coins_text_display}\n\n"
-        f"💰 총 투자금(가용): {available_krw:,.0f}원\n"
-        f"📊 종목당 투자금: {invest_per_coin:,.0f}원\n\n"
-        f"⚠️ 이 작업은 취소할 수 없습니다!",
+        f"총 투자금(가용): {available_krw:,.0f}원\n"
+        f"종목당 투자금: {invest_per_coin:,.0f}원\n\n"
+        f"이 작업은 취소할 수 없습니다.",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No)
     
@@ -198,7 +198,7 @@ def execute_batch_buy(self):
         return
     
     # 2차 확인 - 코인 개수 입력
-    text, ok = QInputDialog.getText(self, "🔐 2차 확인",
+    text, ok = QInputDialog.getText(self, "2차 확인",
         f"매수할 코인 개수 '{len(coins)}'를 입력하세요:")
     
     if not ok or text.strip() != str(len(coins)):
@@ -272,7 +272,7 @@ def execute_batch_buy(self):
                     if coin in self.universe:
                         info = self.universe[coin]
                         info['state'] = '주문중'
-                        self.set_table_item(info['row'], 4, "⏳ 주문중", "#ffc107")
+                        self.set_table_item(info['row'], 4, "주문중", "#ffc107")
                         QTimer.singleShot(
                             2000,
                             lambda t=coin, u=result['uuid'], s=session_id: self.check_buy_execution(
@@ -396,7 +396,7 @@ def execute_emergency_close(self):
                     if ticker in self.universe:
                         info = self.universe[ticker]
                         info['state'] = '매도주문중'
-                        self.set_table_item(info['row'], 4, "⏳ 매도주문중", "#ffc107")
+                        self.set_table_item(info['row'], 4, "매도주문중", "#ffc107")
                         QTimer.singleShot(
                             2000,
                             lambda t=ticker, u=result['uuid'], s=session_id: self.check_sell_execution(

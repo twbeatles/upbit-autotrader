@@ -63,6 +63,8 @@ def login(self):
         set_status_badge(self.lbl_connection, "success")
         if hasattr(self, "refresh_trade_action_buttons"):
             self.refresh_trade_action_buttons()
+        if hasattr(self, "refresh_trading_view"):
+            self.refresh_trading_view()
         self.log(f"✅ 업비트 API 연결 성공 (잔고: {float(balance):,.0f}원)")
         self.logger.info(f"API 연결 성공, 잔고: {float(balance):,.0f}원")
         _set_login_busy(self, False)

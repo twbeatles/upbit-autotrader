@@ -1,5 +1,10 @@
 from typing import Any, cast
 
+from upbit_autotrader.controllers.ui_parts import order_ticket_ops as _ticket_ops
+from upbit_autotrader.ui.components.infobar import (
+    notify_or_fallback as _notify_or_fallback,
+)
+
 Config = cast(Any, None)
 QDialog = cast(Any, None)
 PresetManagerDialog = cast(Any, None)
@@ -104,7 +109,7 @@ def apply_preset_values(self, preset):
 
     name = preset.get("name", "사용자 정의")
     self.lbl_current_preset.setText(f"현재 프리셋: {name}")
-    self.log(f"📋 {name} 프리셋 적용됨")
+    self.log(f"{name} 프리셋 적용됨")
     self.refresh_trade_action_buttons()
 
 
@@ -117,12 +122,26 @@ def _paper_no_login_allowed(self):
 
 
 def refresh_trade_action_buttons(self):
+    """Sync action buttons and the LIVE/PAPER badge with the current mode."""
     connected = bool(getattr(self, "is_connected", False) and getattr(self, "upbit", None))
     enabled = connected or _paper_no_login_allowed(self)
+    running = bool(getattr(self, "is_running", False))
     for attr in ("btn_start", "btn_batch_buy", "btn_batch_sell"):
         btn = getattr(self, attr, None)
         if btn is not None:
-            btn.setEnabled(enabled)
+            btn.setEnabled(enabled and not (running and attr == "btn_start"))
+    _ticket_ops.refresh_ticket_mode_badge(self)
+
+
+def save_settings_with_feedback(self):
+    """Save button handler: report the outcome on the page the user is on."""
+    result = self.save_settings()
+    if result is True:
+        _notify_or_fallback(self, "success", "저장 완료", "설정을 저장했습니다.")
+    elif result is False:
+        _notify_or_fallback(
+            self, "error", "저장 실패", "설정 또는 API 키를 저장하지 못했습니다. 트레이딩 화면의 로그를 확인하세요."
+        )
 
 
 def show_help(self):
@@ -139,5 +158,5 @@ def show_settings(self):
         if new_settings["run_at_startup"] != self.system_settings.get("run_at_startup", False):
             self.set_startup_registry(new_settings["run_at_startup"])
         self.system_settings.update(new_settings)
-        self.save_settings()
-        self.log("⚙️ 시스템 설정이 저장되었습니다")
+        save_settings_with_feedback(self)
+        self.log("시스템 설정이 저장되었습니다")

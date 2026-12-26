@@ -3,6 +3,8 @@ from __future__ import annotations
 import time
 from typing import Any, cast
 
+from upbit_autotrader.ui.formatting import format_regime_status
+
 # Runtime bindings injected by trading_controller facade
 Config = cast(Any, None)
 MarketRegimeThread = cast(Any, None)
@@ -144,8 +146,7 @@ def _update_market_regime_status(self):
     label = str(getattr(output, "label", "neutral") or "neutral")
     score = float(getattr(output, "market_regime_score", 50.0) or 50.0)
     stale = tuple(sorted(getattr(output, "stale_components", []) or []))
-    suffix = f" stale:{len(stale)}" if stale else ""
-    label_widget.setText(f"MR: {label} {score:.1f}{suffix}")
+    label_widget.setText(format_regime_status(label, score, len(stale)))
 
 
 def _on_market_regime_update(self, snapshot, output):

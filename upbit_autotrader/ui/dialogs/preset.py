@@ -9,7 +9,6 @@ import re
 from typing import Any, Dict
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QDialog,
     QGroupBox,
@@ -20,11 +19,14 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
 )
 
 from upbit_autotrader.core.config import Config
+from upbit_autotrader.ui import design_tokens as tokens
 from upbit_autotrader.ui.components.infobar import notify_or_fallback
+from upbit_autotrader.ui.components.status_badge import set_status_badge
 
 
 class PresetManagerDialog(QDialog):
@@ -38,55 +40,74 @@ class PresetManagerDialog(QDialog):
         self.init_ui()
 
     def init_ui(self) -> None:
-        self.setWindowTitle("Preset Manager")
-        self.setFixedSize(700, 600)
-
+        self.setWindowTitle("프리셋 관리")
+        self.setMinimumSize(480, 480)
+        self.resize(640, 620)
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setSpacing(tokens.SPACE_SM)
 
-        group_list = QGroupBox("Saved Presets")
-        list_layout = QVBoxLayout()
+        group_list = QGroupBox("저장된 프리셋")
+        list_layout = QHBoxLayout()
 
         self.preset_list = QListWidget()
-        self.preset_list.itemClicked.connect(self.on_preset_selected)
-        list_layout.addWidget(self.preset_list)
+        self.preset_list.setAccessibleName("저장된 프리셋")
+        self.preset_list.currentItemChanged.connect(
+            lambda current, _previous: current and self.on_preset_selected(current)
+        )
+        self.preset_list.itemDoubleClicked.connect(lambda _item: self.apply_preset())
+        list_layout.addWidget(self.preset_list, 2)
 
-        self.detail_label = QLabel("Select a preset to view details.")
+        self.detail_label = QLabel("프리셋을 선택하면 상세 값이 표시됩니다.")
         self.detail_label.setWordWrap(True)
-
-        list_layout.addWidget(self.detail_label)
+        self.detail_label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        detail_scroll = QScrollArea()
+        detail_scroll.setWidgetResizable(True)
+        detail_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        detail_scroll.setWidget(self.detail_label)
+        list_layout.addWidget(detail_scroll, 3)
 
         group_list.setLayout(list_layout)
         layout.addWidget(group_list)
 
-        group_new = QGroupBox("Save Current Values")
+        group_new = QGroupBox("현재 설정을 프리셋으로 저장")
         new_layout = QHBoxLayout()
-        new_layout.addWidget(QLabel("Name:"))
+        new_layout.addWidget(QLabel("이름"))
 
         self.input_name = QLineEdit()
-        self.input_name.setPlaceholderText("e.g. scalping-night")
+        self.input_name.setPlaceholderText("예: 야간 단타")
         new_layout.addWidget(self.input_name)
 
-        btn_save = QPushButton("Save")
+        btn_save = QPushButton("저장")
+        btn_save.setDefault(True)
         btn_save.clicked.connect(self.save_current_preset)
         new_layout.addWidget(btn_save)
 
         group_new.setLayout(new_layout)
         layout.addWidget(group_new)
 
+        self.lbl_feedback = QLabel()
+        self.lbl_feedback.setWordWrap(True)
+        self.lbl_feedback.hide()
+        layout.addWidget(self.lbl_feedback)
+
         btn_layout = QHBoxLayout()
-        btn_delete = QPushButton("Delete")
+        btn_delete = QPushButton("삭제")
+        btn_delete.setProperty("destructive", True)
+        btn_delete.setAutoDefault(False)
         btn_delete.clicked.connect(self.delete_preset)
         btn_layout.addWidget(btn_delete)
 
         btn_layout.addStretch(1)
 
-        btn_apply = QPushButton("Apply")
+        btn_apply = QPushButton("적용")
+        btn_apply.setProperty("primary", True)
+        btn_apply.setAutoDefault(False)
         btn_apply.clicked.connect(self.apply_preset)
         btn_layout.addWidget(btn_apply)
 
-        btn_close = QPushButton("Close")
+        btn_close = QPushButton("닫기")
+        btn_close.setAutoDefault(False)
         btn_close.clicked.connect(self.close)
         btn_layout.addWidget(btn_close)
 
@@ -118,10 +139,9 @@ class PresetManagerDialog(QDialog):
         for key, preset in self.presets.items():
             name = str(preset.get("name", key))
             is_default = key in Config.DEFAULT_PRESETS
-            prefix = "[default] " if is_default else "[user] "
+            prefix = "[기본] " if is_default else "[사용자] "
             item = QListWidgetItem(prefix + name)
             item.setData(Qt.ItemDataRole.UserRole, key)
-            item.setForeground(QColor("#93c5fd") if is_default else QColor("#fda4af"))
             self.preset_list.addItem(item)
 
     def on_preset_selected(self, item: QListWidgetItem) -> None:
@@ -130,62 +150,65 @@ class PresetManagerDialog(QDialog):
         lines = [
             f"<b>{preset.get('name', key)}</b>",
             "",
-            str(preset.get("description", "No description")),
+            str(preset.get("description", "설명 없음")),
             "",
-            "<b>Core</b>",
-            f"k: {preset.get('k', '-')}",
-            f"ts_start: {preset.get('ts_start', '-')}%",
-            f"ts_stop: {preset.get('ts_stop', '-')}%",
-            f"loss_cut: {preset.get('loss', '-')}%",
-            f"betting: {preset.get('betting', '-')}%",
-            f"rsi_upper: {preset.get('rsi_upper', '-')}",
-            f"max_holdings: {preset.get('max_holdings', '-')}",
+            "<b>매매 기준</b>",
+            f"변동성 K값: {preset.get('k', '-')}",
+            f"트레일링 발동: {preset.get('ts_start', '-')}%",
+            f"트레일링 하락폭: {preset.get('ts_stop', '-')}%",
+            f"절대 손절률: {preset.get('loss', '-')}%",
+            f"종목당 투자비중: {preset.get('betting', '-')}%",
+            f"RSI 상한선: {preset.get('rsi_upper', '-')}",
+            f"최대 보유 종목: {preset.get('max_holdings', '-')}",
             "",
-            "<b>Engine</b>",
-            f"use_strategy_engine: {'ON' if preset.get('use_strategy_engine') else 'OFF'}",
-            f"strategy_mode: {preset.get('strategy_mode', '-')}",
-            f"single_strategy: {preset.get('single_strategy', '-')}",
-            f"engine_gate_policy: {preset.get('engine_gate_policy', '-')}",
-            f"ensemble_threshold: {preset.get('ensemble_threshold', '-')}",
+            "<b>전략 엔진</b>",
+            f"전략 엔진: {'사용' if preset.get('use_strategy_engine') else '사용 안 함'}",
+            f"실행 모드: {preset.get('strategy_mode', '-')}",
+            f"단일 전략: {preset.get('single_strategy', '-')}",
+            f"진입 게이트 정책: {preset.get('engine_gate_policy', '-')}",
+            f"앙상블 임계점수: {preset.get('ensemble_threshold', '-')}",
             "",
-            "<b>Paper</b>",
-            f"paper_trading: {'ON' if preset.get('paper_trading') else 'OFF'}",
+            "<b>페이퍼 트레이딩</b>",
+            f"페이퍼 모드: {'사용' if preset.get('paper_trading') else '사용 안 함'}",
         ]
         self.detail_label.setText("<br>".join(lines))
 
     def _feedback(self, kind: str, title: str, message: str, modal_fallback) -> None:
-        """Non-modal InfoBar feedback; modal dialog only when headless."""
-        host = self.parent() if self.parent() is not None else self
-        notify_or_fallback(host, kind, title, message, fallback=modal_fallback)
+        """Inline feedback: a banner on the parent would sit behind this dialog."""
+        self.lbl_feedback.setText(message)
+        set_status_badge(self.lbl_feedback, kind)
+        self.lbl_feedback.show()
+        if self.parent() is None:
+            notify_or_fallback(self, kind, title, message, fallback=modal_fallback)
 
     def save_current_preset(self) -> None:
         name = self.input_name.text().strip()
         if not name:
             self._feedback(
-                "warning", "Warning", "Please enter a preset name.",
-                modal_fallback=lambda: QMessageBox.warning(self, "Warning", "Please enter a preset name."),
+                "warning", "알림", "프리셋 이름을 입력하세요.",
+                modal_fallback=lambda: QMessageBox.warning(self, "알림", "프리셋 이름을 입력하세요."),
             )
             return
 
         key = "custom_" + re.sub(r"\s+", "_", name.lower())
         if key in Config.DEFAULT_PRESETS:
             self._feedback(
-                "warning", "Warning", "This name conflicts with default preset key.",
-                modal_fallback=lambda: QMessageBox.warning(self, "Warning", "This name conflicts with default preset key."),
+                "warning", "알림", "기본 프리셋과 겹치는 이름입니다. 다른 이름을 입력하세요.",
+                modal_fallback=lambda: QMessageBox.warning(self, "알림", "기본 프리셋과 겹치는 이름입니다. 다른 이름을 입력하세요."),
             )
             return
 
         self.presets[key] = {
-            "name": f"Custom {name}",
-            "description": f"User preset saved at {datetime.datetime.now().strftime('%Y-%m-%d')}",
+            "name": name,
+            "description": f"{datetime.datetime.now().strftime('%Y-%m-%d')}에 저장한 사용자 프리셋",
             **self.current_values,
         }
         self.save_presets_to_file()
         self.refresh_preset_list()
         self.input_name.clear()
         self._feedback(
-            "success", "Saved", f"Preset '{name}' saved.",
-            modal_fallback=lambda: QMessageBox.information(self, "Saved", f"Preset '{name}' saved."),
+            "success", "저장 완료", f"'{name}' 프리셋을 저장했습니다.",
+            modal_fallback=lambda: QMessageBox.information(self, "저장 완료", f"'{name}' 프리셋을 저장했습니다."),
         )
 
     def delete_preset(self) -> None:
@@ -196,17 +219,18 @@ class PresetManagerDialog(QDialog):
         key = item.data(Qt.ItemDataRole.UserRole)
         if key in Config.DEFAULT_PRESETS:
             self._feedback(
-                "warning", "Warning", "Default presets cannot be deleted.",
-                modal_fallback=lambda: QMessageBox.warning(self, "Warning", "Default presets cannot be deleted."),
+                "warning", "알림", "기본 프리셋은 삭제할 수 없습니다.",
+                modal_fallback=lambda: QMessageBox.warning(self, "알림", "기본 프리셋은 삭제할 수 없습니다."),
             )
             return
 
         name = self.presets.get(key, {}).get("name", key)
         reply = QMessageBox.question(
             self,
-            "Confirm",
-            f"Delete preset '{name}'?",
+            "프리셋 삭제",
+            f"'{name}' 프리셋을 삭제할까요?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
@@ -214,14 +238,14 @@ class PresetManagerDialog(QDialog):
         self.presets.pop(key, None)
         self.save_presets_to_file()
         self.refresh_preset_list()
-        self.detail_label.setText("Select a preset to view details.")
+        self.detail_label.setText("프리셋을 선택하면 상세 값이 표시됩니다.")
 
     def apply_preset(self) -> None:
         item = self.preset_list.currentItem()
         if not item:
             self._feedback(
-                "warning", "Warning", "Select a preset to apply.",
-                modal_fallback=lambda: QMessageBox.warning(self, "Warning", "Select a preset to apply."),
+                "warning", "알림", "적용할 프리셋을 선택하세요.",
+                modal_fallback=lambda: QMessageBox.warning(self, "알림", "적용할 프리셋을 선택하세요."),
             )
             return
 

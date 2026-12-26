@@ -24,6 +24,7 @@ pre-commit run --all-files
 - `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`
 - `PYUPBIT_DEPENDENCY_REVIEW.md`
 - `legacy_wrappers/README.md`
+- `specs/001-ui-ux-overhaul/followups.md` (UI/UX 남은 과제)
 
 <!-- SPECKIT-AGENT-GUIDE:START -->
 
@@ -37,7 +38,7 @@ pre-commit run --all-files
 - **프로젝트**: `upbit-autotrader`
 - **Spec Kit 초기화**: `.specify/ 있음`
 - **에이전트 스킬**: Grok=True, Claude=True, Codex/Agy(.agents)=True
-- **활성 기능**: 아직 `specs/` 기능 명세 없음 — `.specify/` 만 준비된 상태
+- **기능 명세**: `specs/001-ui-ux-overhaul/` (UI/UX 개선, 작업 완료). 남은 과제는 같은 폴더의 `followups.md`
 
 ### 에이전트가 먼저 읽을 파일
 

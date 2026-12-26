@@ -5,6 +5,7 @@ from typing import Any, cast
 from upbit_autotrader.ui.components.infobar import (
     notify_or_fallback as _notify_or_fallback,
 )
+from upbit_autotrader.ui.theme import semantic_color
 
 # Runtime bindings injected by trading_controller facade
 Config = cast(Any, None)
@@ -101,7 +102,7 @@ def refresh_manual_review_table(self):
             for col in range(0, 6):
                 item = table.item(row, col)
                 if item is not None:
-                    item.setBackground(QColor("#fff1b8"))
+                    item.setBackground(semantic_color("highlight"))
             self._ops_alert(
                 level="warning",
                 message=f"[{ticker or uuid}] 수동검토 큐 에이징 경고 ({age_text})",

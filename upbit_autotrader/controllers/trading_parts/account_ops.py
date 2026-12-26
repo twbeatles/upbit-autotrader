@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QTableWidgetItem
 
 from upbit_autotrader.core.config import Config
+from upbit_autotrader.ui.formatting import format_price
 
 
 def _handle_ws_asset_event(self, data: dict):
@@ -49,7 +50,7 @@ def _handle_ws_asset_event(self, data: dict):
                         qty_item.setText(f"{total_qty:.8f}")
                     bp_item = ui_items.get("buy_price")
                     if bp_item is not None and avg_price > 0:
-                        bp_item.setText(f"{avg_price:,.0f}")
+                        bp_item.setText(format_price(avg_price))
     except Exception as exc:
         if hasattr(self, "logger"):
             self.logger.warning(f"Error handling WebSocket asset event: {exc}")
@@ -219,7 +220,7 @@ def _ensure_universe_row(self, ticker):
             self.table.setItem(row, 2, QTableWidgetItem("-"))
             self.table.setItem(row, 3, QTableWidgetItem("-"))
             self.set_table_item(row, 4, "감시중", "#00b894")
-            self.table.setItem(row, 5, QTableWidgetItem("0.00000000"))
+            self.table.setItem(row, 5, QTableWidgetItem("-"))
             self.table.setItem(row, 6, QTableWidgetItem("-"))
             self.table.setItem(row, 7, QTableWidgetItem("-"))
             self.table.setItem(row, 8, QTableWidgetItem("-"))
@@ -269,18 +270,18 @@ def _sync_account_holdings_to_universe(self, account_holdings=None, include_exte
         ui_items = info.get("ui_items", {})
         qty_item = ui_items.get("qty")
         if qty_item is None and hasattr(self, "table"):
-            qty_item = QTableWidgetItem("0.00000000")
+            qty_item = QTableWidgetItem("-")
             self.table.setItem(info["row"], 5, qty_item)
             info.setdefault("ui_items", {})["qty"] = qty_item
         if qty_item is not None:
-            qty_item.setText(f"{qty:.8f}" if qty > 0 else "0.00000000")
+            qty_item.setText(f"{qty:.8f}" if qty > 0 else "-")
         buy_price_item = ui_items.get("buy_price")
         if buy_price_item is None and hasattr(self, "table"):
             buy_price_item = QTableWidgetItem("-")
             self.table.setItem(info["row"], 6, buy_price_item)
             info.setdefault("ui_items", {})["buy_price"] = buy_price_item
         if buy_price_item is not None:
-            buy_price_item.setText(f"{buy_price:,.0f}" if buy_price > 0 else "-")
+            buy_price_item.setText(format_price(buy_price))
         invest_item = ui_items.get("invest")
         if invest_item is None and hasattr(self, "table"):
             invest_item = QTableWidgetItem("-")
@@ -377,7 +378,7 @@ def _handle_ws_announcement_event(self, data: dict):
             return
 
         tag = "신규공지" if event_type == "CREATED" else "공지갱신"
-        msg = f"📢 [업비트 {tag}/{category}] {title}"
+        msg = f"[업비트 {tag}/{category}] {title}"
         if hasattr(self, "log"):
             self.log(msg)
         if hasattr(self, "logger"):
@@ -385,7 +386,7 @@ def _handle_ws_announcement_event(self, data: dict):
 
         # 서버 점검 등 매매에 치명적인 공지 발생 시 강조 경고
         if category in ("maintenance", "점검"):
-            warn_msg = f"⚠️ [서버점검 주의] 업비트 시스템 점검 공지 수신: {title}"
+            warn_msg = f"[서버점검 주의] 업비트 시스템 점검 공지 수신: {title}"
             if hasattr(self, "log"):
                 self.log(warn_msg)
             if hasattr(self, "_ops_alert"):

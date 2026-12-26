@@ -70,8 +70,8 @@ def test_transfer_tab_refresh_populates_table():
     holder.refresh_transfer_history()
     assert holder.transfer_table.rowCount() == 2
     # Newest first: withdrawal row on top.
-    assert holder.transfer_table.item(0, 1).text() == "📤 출금"
-    assert holder.transfer_table.item(1, 1).text() == "📥 입금"
+    assert holder.transfer_table.item(0, 1).text() == "출금"
+    assert holder.transfer_table.item(1, 1).text() == "입금"
     assert holder.transfer_table.item(0, 5).text() == "wd-tx-1"
     assert "입금 1건" in holder.lbl_transfer_status.text()
 

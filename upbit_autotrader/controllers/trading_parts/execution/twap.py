@@ -83,7 +83,7 @@ def _run_next_twap_buy_slice(self, ticker):
 
     if info:
         info["state"] = "주문중"
-        self.set_table_item(info["row"], 4, "⏳ 주문중", "#ffc107")
+        self.set_table_item(info["row"], 4, "주문중", "#ffc107")
 
     plan["next_idx"] = idx + 1
     self._twap_buy_plans[ticker] = plan

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import List
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QPushButton,
@@ -23,9 +24,9 @@ class HelpDialog(QDialog):
         self.init_ui()
 
     def init_ui(self) -> None:
-        self.setWindowTitle("Help")
-        self.setFixedSize(800, 700)
-
+        self.setWindowTitle("도움말")
+        self.setMinimumSize(480, 400)
+        self.resize(720, 600)
 
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -34,24 +35,24 @@ class HelpDialog(QDialog):
 
         quick = QTextEdit()
         quick.setReadOnly(True)
-        quick.setHtml(self.markdown_to_html(str(help_content.get("quick_start", "No quick start guide."))))
-        tabs.addTab(quick, "Quick Start")
+        quick.setHtml(self.markdown_to_html(str(help_content.get("quick_start", "빠른 시작 안내가 없습니다."))))
+        tabs.addTab(quick, "빠른 시작")
 
         strategy = QTextEdit()
         strategy.setReadOnly(True)
-        strategy.setHtml(self.markdown_to_html(str(help_content.get("strategy", "No strategy guide."))))
-        tabs.addTab(strategy, "Strategy")
+        strategy.setHtml(self.markdown_to_html(str(help_content.get("strategy", "전략 안내가 없습니다."))))
+        tabs.addTab(strategy, "전략")
 
         faq = QTextEdit()
         faq.setReadOnly(True)
-        faq.setHtml(self.markdown_to_html(str(help_content.get("faq", "No FAQ content."))))
-        tabs.addTab(faq, "FAQ")
+        faq.setHtml(self.markdown_to_html(str(help_content.get("faq", "자주 묻는 질문이 없습니다."))))
+        tabs.addTab(faq, "자주 묻는 질문")
 
         layout.addWidget(tabs)
 
-        btn_close = QPushButton("Close")
+        btn_close = QPushButton("닫기")
         btn_close.clicked.connect(self.close)
-        layout.addWidget(btn_close)
+        layout.addWidget(btn_close, 0, Qt.AlignmentFlag.AlignRight)
 
     @staticmethod
     def markdown_to_html(text: str) -> str:

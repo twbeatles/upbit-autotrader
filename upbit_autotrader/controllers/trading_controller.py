@@ -50,6 +50,7 @@ from upbit_autotrader.risk.portfolio_risk import (
     evaluate_risk_limits,
 )
 from upbit_autotrader.services.pyupbit_compat import pyupbit_fallback
+from upbit_autotrader.ui.formatting import strip_emoji
 
 try:
     import pandas as pd
@@ -414,6 +415,9 @@ class TraderTradingController(ControllerTypeBase):
 
     def log(self, msg):
         t = datetime.datetime.now().strftime("[%H:%M:%S]")
-        self.log_text.append(f"{t} {msg}")
         sb = self.log_text.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        following = sb.value() >= sb.maximum()
+        self.log_text.append(f"{t} {strip_emoji(msg)}")
+        # Keep the reader's place when they scrolled up to read older lines.
+        if following:
+            sb.setValue(sb.maximum())

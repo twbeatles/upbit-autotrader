@@ -18,6 +18,7 @@ from upbit_autotrader.risk.position_sizing import (
     compute_position_size,
 )
 from upbit_autotrader.strategies.meta_signal import StrategyPerformanceTracker
+from upbit_autotrader.ui.formatting import format_price
 
 from .twap import _start_twap_buy
 from .validation import (
@@ -194,7 +195,7 @@ def execute_buy(self, ticker, curr_price):
                 )
             if info:
                 info["state"] = "주문중"
-                self.set_table_item(info["row"], 4, "⏳ 주문중", "#ffc107")
+                self.set_table_item(info["row"], 4, "주문중", "#ffc107")
             self.log(f"📤 [{ticker}] 매수 주문: {bet_cash:,.0f}원 ({execution_plan.mode})")
             self.logger.info(f"매수 주문: {ticker} {bet_cash:,.0f}원")
             QTimer.singleShot(2000, lambda t=ticker, u=result["uuid"], s=session_id: self.check_buy_execution(t, u, retry_count=0, session_id=s))
@@ -316,7 +317,7 @@ def check_buy_execution(self, ticker, uuid, retry_count=0, session_id=None):
                         buy_price_item = QTableWidgetItem("-")
                         self.table.setItem(row, 6, buy_price_item)
                         info.setdefault("ui_items", {})["buy_price"] = buy_price_item
-                    buy_price_item.setText(f"{merged_avg:,.0f}")
+                    buy_price_item.setText(format_price(merged_avg))
                     invest_item = info.get("ui_items", {}).get("invest")
                     if invest_item is None:
                         invest_item = QTableWidgetItem("-")

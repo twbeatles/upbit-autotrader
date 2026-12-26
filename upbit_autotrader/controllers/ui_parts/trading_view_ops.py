@@ -1,8 +1,8 @@
 """Spot trading view: securities-app style 4-pane (watchlist/chart/orderbook/ticket).
 
-Left = watchlist, center = price chart, right = orderbook + recent trades,
-bottom = order ticket (reuses order_ticket_ops). Selecting a watchlist row
-drives chart + orderbook + trades + ticket symbol.
+Left to right: watchlist, price chart, orderbook + recent trades, and the
+order ticket, which stays beside the chart so buy/sell never scroll away.
+Selecting a watchlist row drives chart + orderbook + trades + ticket symbol.
 """
 from typing import Any
 
@@ -10,13 +10,12 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox,
-    QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
     QTableWidget,
@@ -25,8 +24,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from upbit_autotrader.controllers.ui_parts import order_ticket_ops as _ticket_ops
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui import design_tokens as tokens
+from upbit_autotrader.ui.components.forms import setup_fields
+from upbit_autotrader.ui.components.tables import setup_table
+from upbit_autotrader.ui.formatting import format_price, format_quantity
+from upbit_autotrader.ui.theme import trade_color
+
+ORDERBOOK_DEPTH = 5
+ORDERBOOK_ROW_HEIGHT = 22
+NO_CONNECTION_TEXT = "API에 접속하면 시세가 표시됩니다"
 
 CHART_TIMEFRAMES = (
     ("5분", "minutes", 5),
@@ -60,6 +68,7 @@ class PriceChartWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._series: list = []
+        self._empty_text = "차트 데이터 없음"
         self.setMinimumSize(200, 220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -76,6 +85,10 @@ class PriceChartWidget(QWidget):
         self.update()
         return len(self._series)
 
+    def set_empty_text(self, text: str) -> None:
+        self._empty_text = text
+        self.update()
+
     def series(self) -> list:
         return list(self._series)
 
@@ -85,15 +98,15 @@ class PriceChartWidget(QWidget):
         chart_pal = _chart_palette(self)
         painter.fillRect(self.rect(), QColor(chart_pal["background"]))
         if len(self._series) < 2:
-            painter.setPen(QPen(QColor(chart_pal["grid"])))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "차트 데이터 없음")
+            painter.setPen(QPen(QColor(chart_pal["text"])))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._empty_text)
             return
         low = min(self._series)
         high = max(self._series)
         span = (high - low) or 1.0
         metrics = painter.fontMetrics()
-        high_text = f"{high:,.0f}"
-        low_text = f"{low:,.0f}"
+        high_text = format_price(high)
+        low_text = format_price(low)
         gutter = (
             max(10, metrics.horizontalAdvance(high_text), metrics.horizontalAdvance(low_text)) + 16
         )
@@ -112,7 +125,7 @@ class PriceChartWidget(QWidget):
             else:
                 path.lineTo(point)
         rising = self._series[-1] >= self._series[0]
-        pen = QPen(QColor(UP_COLOR if rising else DOWN_COLOR))
+        pen = QPen(trade_color("up" if rising else "down"))
         pen.setWidthF(2.0)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -135,44 +148,54 @@ def _trading_markets(self) -> list:
 
 def build_trading_view(self) -> QWidget:
     widget = QWidget()
-    layout = QVBoxLayout(widget)
+    body = QHBoxLayout(widget)
+    body.setSpacing(tokens.SPACE_XS)
+    body.setContentsMargins(0, 0, 0, 0)
+    layout = QVBoxLayout()
     layout.setSpacing(tokens.SPACE_XS)
-    layout.setContentsMargins(tokens.SPACE_SM, tokens.SPACE_SM, tokens.SPACE_SM, tokens.SPACE_SM)
+    body.addLayout(layout, 1)
 
     header = QHBoxLayout()
     self.lbl_trading_symbol = QLabel("관심종목을 선택하세요")
-    symbol_font = self.lbl_trading_symbol.font()
-    symbol_font.setPointSize(tokens.FONT_SECTION_TITLE)
-    symbol_font.setBold(True)
-    self.lbl_trading_symbol.setFont(symbol_font)
+    self.lbl_trading_symbol.setProperty("role", "title")
     header.addWidget(self.lbl_trading_symbol)
     header.addStretch(1)
     btn_refresh = QPushButton("새로고침")
-    btn_refresh.setToolTip("관심종목·차트·호가·체결을 모두 갱신합니다.")
+    btn_refresh.setToolTip("관심종목·차트·호가·체결을 모두 갱신합니다. (F5)")
     btn_refresh.clicked.connect(lambda: refresh_trading_all(self))
     header.addWidget(btn_refresh)
     layout.addLayout(header)
 
     panes = QSplitter(Qt.Orientation.Horizontal)
     panes.setChildrenCollapsible(False)
-    panes.setHandleWidth(6)
+    panes.setHandleWidth(tokens.SPACE_XS)
 
-    watch_group = QGroupBox("관심종목")
+    watch_group = QWidget()
     watch_layout = QVBoxLayout(watch_group)
+    watch_layout.setContentsMargins(0, 0, 0, 0)
+    watch_layout.addWidget(_pane_title("관심종목"))
     self.list_trading_watchlist = QListWidget()
+    self.list_trading_watchlist.setAccessibleName("관심종목")
+    self.list_trading_watchlist.setHorizontalScrollBarPolicy(
+        Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    )
+    self.list_trading_watchlist.itemActivated.connect(
+        lambda item: select_trading_symbol(self, str(item.data(Qt.ItemDataRole.UserRole) or ""))
+    )
     self.list_trading_watchlist.itemClicked.connect(
         lambda item: select_trading_symbol(self, str(item.data(Qt.ItemDataRole.UserRole) or ""))
     )
     watch_layout.addWidget(self.list_trading_watchlist)
-    watch_group.setMinimumWidth(150)
+    watch_group.setMinimumWidth(160)
     panes.addWidget(watch_group)
 
     center = QWidget()
     center_layout = QVBoxLayout(center)
     center_layout.setContentsMargins(0, 0, 0, 0)
     chart_bar = QHBoxLayout()
-    chart_bar.addWidget(QLabel("차트"))
+    chart_bar.addWidget(_pane_title("차트"))
     self.combo_trading_timeframe = QComboBox()
+    self.combo_trading_timeframe.setAccessibleName("차트 캔들 간격")
     for label, _kind, _unit in CHART_TIMEFRAMES:
         self.combo_trading_timeframe.addItem(label)
     self.combo_trading_timeframe.setCurrentText("일봉")
@@ -182,46 +205,58 @@ def build_trading_view(self) -> QWidget:
     center_layout.addLayout(chart_bar)
     self.chart_trading = PriceChartWidget()
     center_layout.addWidget(self.chart_trading, 1)
-    self.lbl_trading_status = QLabel("대기 중")
+    self.lbl_trading_status = QLabel()
+    self.lbl_trading_status.setProperty("role", "secondary")
     center_layout.addWidget(self.lbl_trading_status)
-    center.setMinimumWidth(260)
+    center.setMinimumWidth(216)
     panes.addWidget(center)
 
     right = QWidget()
     right_layout = QVBoxLayout(right)
     right_layout.setContentsMargins(0, 0, 0, 0)
-    right_layout.addWidget(QLabel("호가"))
+    right_layout.addWidget(_pane_title("호가"))
     self.table_trading_orderbook = QTableWidget()
-    self.table_trading_orderbook.setColumnCount(2)
-    self.table_trading_orderbook.setHorizontalHeaderLabels(["가격", "잔량"])
-    ob_header = self.table_trading_orderbook.horizontalHeader()
-    if ob_header is not None:
-        ob_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-    self.table_trading_orderbook.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    setup_table(
+        self.table_trading_orderbook,
+        ["가격", "잔량"],
+        numeric=(0, 1),
+        fit=(0,),
+        row_height=ORDERBOOK_ROW_HEIGHT,
+    )
+    self.table_trading_orderbook.setAccessibleName("호가")
     self.table_trading_orderbook.setMinimumHeight(120)
-    right_layout.addWidget(self.table_trading_orderbook, 3)
-    right_layout.addWidget(QLabel("최근 체결"))
+    right_layout.addWidget(self.table_trading_orderbook, 5)
+    right_layout.addWidget(_pane_title("최근 체결"))
     self.list_trading_trades = QListWidget()
+    self.list_trading_trades.setAccessibleName("최근 체결")
     self.list_trading_trades.setMinimumHeight(80)
     right_layout.addWidget(self.list_trading_trades, 2)
-    right.setMinimumWidth(200)
+    right.setMinimumWidth(192)
     panes.addWidget(right)
 
     panes.setStretchFactor(0, 1)
     panes.setStretchFactor(1, 2)
     panes.setStretchFactor(2, 1)
-    panes.setSizes([220, 560, 260])
+    panes.setSizes([176, 440, 216])
+
     layout.addWidget(panes, 1)
 
-    try:
-        from upbit_autotrader.controllers.ui_parts import (
-            order_ticket_ops as _ticket_ops,
-        )
-        layout.addWidget(_ticket_ops.build_order_ticket(self))
-    except Exception:
-        pass
+    ticket_scroll = QScrollArea()
+    ticket_scroll.setWidgetResizable(True)
+    ticket_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    ticket_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    ticket_scroll.setFixedWidth(_ticket_ops.TICKET_WIDTH)
+    ticket_scroll.setWidget(_ticket_ops.build_order_ticket(self))
+    body.addWidget(ticket_scroll, 0)
+    setup_fields(widget)
     refresh_trading_watchlist(self)
     return widget
+
+
+def _pane_title(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setProperty("role", "metric")
+    return label
 
 
 def current_trading_symbol(self) -> str:
@@ -249,6 +284,7 @@ def select_trading_symbol(self, market: str) -> str:
 
 
 def refresh_trading_all(self) -> None:
+    _ticket_ops.sync_ticket_symbols(self, _trading_markets(self))
     refresh_trading_watchlist(self)
     refresh_trading_chart(self)
     refresh_trading_orderbook(self)
@@ -282,14 +318,14 @@ def refresh_trading_watchlist(self) -> int:
             change = float(row.get("signed_change_rate", 0.0) or 0.0) * 100.0
         except (TypeError, ValueError):
             change = 0.0
-        price_text = f"{price:,.0f}" if price > 0 else "-"
-        item = QListWidgetItem(f"{market}\n{price_text} ({change:+.2f}%)")
+        quote_text = f"{format_price(price)} ({change:+.2f}%)" if price > 0 else "시세 없음"
+        item = QListWidgetItem(f"{market}\n{quote_text}")
         item.setData(Qt.ItemDataRole.UserRole, market)
-        if change > 0:
-            item.setForeground(QColor(UP_COLOR))
-        elif change < 0:
-            item.setForeground(QColor(DOWN_COLOR))
+        if change:
+            item.setForeground(trade_color("up" if change > 0 else "down"))
         watchlist.addItem(item)
+        if market == current_trading_symbol(self):
+            watchlist.setCurrentItem(item)
     if markets and not current_trading_symbol(self):
         select_trading_symbol(self, markets[0])
     return len(markets)
@@ -334,9 +370,11 @@ def refresh_trading_chart(self) -> int:
         timeframe = str(timeframe_combo.currentText())
     closes = _fetch_chart_closes(self, current_trading_symbol(self), timeframe)
     count = chart.set_series(closes)
+    connected = getattr(self, "upbit", None) is not None
+    chart.set_empty_text("차트 데이터 없음" if connected else NO_CONNECTION_TEXT)
     status = getattr(self, "lbl_trading_status", None)
     if status is not None:
-        status.setText(f"{current_trading_symbol(self)} {timeframe} {count}개" if count else "차트 데이터 없음")
+        status.setText(f"{current_trading_symbol(self)} {timeframe} 캔들 {count}개" if count else "")
     return count
 
 
@@ -358,21 +396,20 @@ def refresh_trading_orderbook(self) -> int:
     units = books[0].get("orderbook_units") or []
     asks = [(u.get("ask_price"), u.get("ask_size")) for u in units if isinstance(u, dict)]
     bids = [(u.get("bid_price"), u.get("bid_size")) for u in units if isinstance(u, dict)]
-    rows = list(reversed(asks[-5:])) + bids[:5]
+    # Units run from the best quote outwards: keep the levels at the spread.
+    near_asks = asks[:ORDERBOOK_DEPTH]
+    rows = list(reversed(near_asks)) + bids[:ORDERBOOK_DEPTH]
     for price, size in rows:
         row = table.rowCount()
         table.insertRow(row)
-        try:
-            price_text = f"{float(price or 0):,.0f}"
-        except (TypeError, ValueError):
-            price_text = "-"
+        price_text = format_price(price)
         try:
             size_text = f"{float(size or 0):.4f}"
         except (TypeError, ValueError):
             size_text = "-"
         price_item = QTableWidgetItem(price_text)
-        is_ask = row < len(asks[-5:])
-        price_item.setForeground(QColor(DOWN_COLOR if is_ask else UP_COLOR))
+        is_ask = row < len(near_asks)
+        price_item.setForeground(trade_color("down" if is_ask else "up"))
         table.setItem(row, 0, price_item)
         table.setItem(row, 1, QTableWidgetItem(size_text))
     return table.rowCount()
@@ -403,10 +440,8 @@ def refresh_trading_trades(self) -> int:
         except (TypeError, ValueError):
             volume = 0.0
         side = str(trade.get("ask_bid", "")).upper()
-        item = QListWidgetItem(f"{price:,.0f} ({volume:.4f})")
-        if side == "BID":
-            item.setForeground(QColor(UP_COLOR))
-        elif side == "ASK":
-            item.setForeground(QColor(DOWN_COLOR))
+        item = QListWidgetItem(f"{format_price(price)}  {format_quantity(volume)}")
+        if side in ("BID", "ASK"):
+            item.setForeground(trade_color("up" if side == "BID" else "down"))
         trades_widget.addItem(item)
     return trades_widget.count()

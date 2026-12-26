@@ -71,6 +71,8 @@ class TraderUIController(ControllerTypeBase):
     create_navigation = _layout_ops.create_navigation
     create_strategy_tab = _strategy_tab_ops.create_strategy_tab
     create_trading_view = _trading_view_ops.build_trading_view
+    refresh_trading_view = _trading_view_ops.refresh_trading_all
+    save_settings_with_feedback = _preset_ops.save_settings_with_feedback
     create_order_ticket = _order_ticket_ops.build_order_ticket
     create_statistics_tab = _dashboard_ops.create_statistics_tab
     create_splitter = _layout_ops.create_splitter

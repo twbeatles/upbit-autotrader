@@ -38,11 +38,12 @@ FONT_CAPTION = 11
 FONT_FAMILY = "'Pretendard','Segoe UI','Apple SD Gothic Neo','Malgun Gothic',sans-serif"
 
 # --- accent (single primary accent per screen) --------------------------------
-ACCENT = "#2f7cf6"
+# White text on this fill keeps 5.2:1.
+ACCENT = "#1d68d8"
 
 # --- chart colors (painted widget, theme-aware) --------------------------------
 _CHART_DARK = {
-    "background": "#101020",
+    "background": "#111827",
     "grid": "#888888",
     "text": "#bbbbbb",
 }
@@ -59,10 +60,20 @@ def chart_colors(dark: bool) -> dict:
 
 
 # --- domain colors (trading semantics only: up/buy vs down/sell) --------------
-TRADE_BUY = "#e63946"
-TRADE_BUY_HOVER = "#d62839"
+# Fills (buttons, chart line). Text on a surface uses ``trade_text_color``.
+TRADE_BUY = "#d62839"
+TRADE_BUY_HOVER = "#c22332"
 TRADE_SELL = "#4361ee"
 TRADE_SELL_HOVER = "#3a55d6"
+
+_TRADE_TEXT_LIGHT = {"up": "#c81e30", "down": "#3a55d6"}
+_TRADE_TEXT_DARK = {"up": "#ff7b85", "down": "#8fa4ff"}
+
+
+def trade_text_colors(dark: bool) -> dict:
+    """Readable up/down text colors (4.5:1 on every surface of the theme)."""
+    return dict(_TRADE_TEXT_DARK if dark else _TRADE_TEXT_LIGHT)
+
 
 # --- semantic colors: light / dark --------------------------------------------
 _LIGHT = {
@@ -71,12 +82,17 @@ _LIGHT = {
     "surface": "#ffffff",
     "surface_alt": "#eef1f6",
     "border": "#d4dae3",
+    "control_border": "#7c8798",
     "text_primary": "#1b2430",
     "text_secondary": "#5b6776",
-    "success": "#1b7f3b",
-    "warning": "#9a6200",
+    "success": "#187536",
+    "warning": "#8f5a00",
     "error": "#c22e2e",
-    "info": "#2f7cf6",
+    "info": "#1d68d8",
+    "accent_text": "#1d68d8",
+    "destructive": "#c22e2e",
+    "destructive_hover": "#a82424",
+    "highlight": "#fff1b8",
 }
 
 _DARK = {
@@ -85,12 +101,17 @@ _DARK = {
     "surface": "#16213e",
     "surface_alt": "#111827",
     "border": "#334155",
+    "control_border": "#7585a0",
     "text_primary": "#e2e8f0",
     "text_secondary": "#93a0b4",
     "success": "#4caf50",
     "warning": "#ffc107",
     "error": "#f87171",
     "info": "#00b4d8",
+    "accent_text": "#6aa5ff",
+    "destructive": "#c22e2e",
+    "destructive_hover": "#a82424",
+    "highlight": "#4a3b10",
 }
 
 

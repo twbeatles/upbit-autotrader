@@ -24,7 +24,7 @@ upbit_autotrader/
   analytics/, backtesting/, notifications/, ui/
     backtesting/             # models, engine, strategies, registry (backtester.py는 shim)
     ui/dialogs/              # styles, preset, help, settings, emergency
-    ui/                      # design_tokens, theme, navigation(폴백 셸), components (FluentWindow 실셸 per DESKTOP_UI_DESIGN_RULES.md)
+    ui/                      # design_tokens, theme, formatting(가격/수량 표시), navigation(폴백 셸), components (FluentWindow 실셸 per DESKTOP_UI_DESIGN_RULES.md)
     indicators/              # models, momentum, trend, volume, facade (indicators.py는 shim)
     controllers/trading_parts/
       execution/             # validation, ws_events, twap, reconcile, buy_flow, sell_flow (execution_flow_ops.py는 shim)
@@ -70,6 +70,9 @@ upbit_autotrader/
 - `ui_controller.py`와 `trading_controller.py`는 facade 역할을 유지합니다.
 - 차트 커스텀 페인팅은 float 경로 + 안티앨리어싱 + 폰트 메트릭 기반 여백을 사용하고, `app/trader.py`의 `main()` PassThrough 스케일 정책을 유지합니다.
 - UI는 PySide6 바인딩 + PySide6-Fluent-Widgets 실의존성을 유지하고 `ui/design_tokens.py` + `ui/theme.py` + `ui/components/` 기반 Fluent 스타일을 적용합니다 (페이지별 inline QSS·emoji 아이콘 금지, `DESKTOP_UI_DESIGN_RULES.md`가 설계 계약).
+- 주문 티켓은 `trading_view_ops`에서 한 번만 생성합니다. 위젯이 `self.*`에 묶이므로 두 번째 티켓을 만들면 먼저 만든 티켓이 주문과 분리됩니다.
+- 가격은 `ui/formatting.format_price`로 표시하고, 표는 `components/tables.setup_table`, 입력 화면은 `components/forms.setup_fields`를 사용합니다.
+- Fluent 셸에는 `menuBar()`가 없습니다. 앱 명령은 `ui_parts/menu_tray_ops.py`에서 내비게이션 하단과 폴백 메뉴에 함께 추가합니다.
 - 결과 피드백은 `notify_*`/InfoBar를 우선하고, modal `QMessageBox`는 확인·삭제 등 차단형에만 사용합니다.
 
 ## 검증
@@ -90,6 +93,7 @@ pre-commit run --all-files
 - `tests/test_trading_parts_facade_parity.py`
 - `tests/test_ui_advanced_tab_surface.py`
 - `tests/test_ui_design_rules.py`
+- `tests/test_ui_ux_overhaul.py`
 - `tests/test_trading_view.py`
 - `tests/test_order_ticket.py`
 - `tests/test_row_actions.py`
@@ -131,6 +135,8 @@ pre-commit run --all-files
 - `IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`
 - `PYUPBIT_DEPENDENCY_REVIEW.md`
 - `legacy_wrappers/README.md`
+- `DESKTOP_UI_DESIGN_RULES.md`
+- `specs/001-ui-ux-overhaul/followups.md` (UI/UX 남은 과제)
 
 <!-- SPECKIT-AGENT-GUIDE:START -->
 
@@ -144,7 +150,7 @@ pre-commit run --all-files
 - **프로젝트**: `upbit-autotrader`
 - **Spec Kit 초기화**: `.specify/ 있음`
 - **에이전트 스킬**: Grok=True, Claude=True, Codex/Agy(.agents)=True
-- **활성 기능**: 아직 `specs/` 기능 명세 없음 — `.specify/` 만 준비된 상태
+- **기능 명세**: `specs/001-ui-ux-overhaul/` (UI/UX 개선, 작업 완료). 남은 과제는 같은 폴더의 `followups.md`
 
 ### 에이전트가 먼저 읽을 파일
 

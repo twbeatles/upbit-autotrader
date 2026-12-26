@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from upbit_autotrader.ui.formatting import format_price
+
 # Runtime bindings injected by trading_controller facade
 Config = cast(Any, None)
 QMessageBox = cast(Any, None)
@@ -156,11 +158,11 @@ def start_trading(self):
                 row = self.universe[coin]['row']
                 self.table.insertRow(row)
                 self.table.setItem(row, 0, QTableWidgetItem(coin))
-                self.table.setItem(row, 1, QTableWidgetItem(f"{current_price:,.0f}" if current_price else "-"))
-                self.table.setItem(row, 2, QTableWidgetItem(f"{target_price:,.0f}"))
-                self.table.setItem(row, 3, QTableWidgetItem(f"{ma5:,.0f}"))
-                self.table.setItem(row, 5, QTableWidgetItem(f"{holding_qty:.8f}" if holding_qty > 0 else "0.00000000"))
-                self.table.setItem(row, 6, QTableWidgetItem(f"{buy_price:,.0f}" if buy_price > 0 else "-"))
+                self.table.setItem(row, 1, QTableWidgetItem(format_price(current_price)))
+                self.table.setItem(row, 2, QTableWidgetItem(format_price(target_price)))
+                self.table.setItem(row, 3, QTableWidgetItem(format_price(ma5)))
+                self.table.setItem(row, 5, QTableWidgetItem(f"{holding_qty:.8f}" if holding_qty > 0 else "-"))
+                self.table.setItem(row, 6, QTableWidgetItem(format_price(buy_price)))
                 self.table.setItem(row, 7, QTableWidgetItem("-"))
                 self.table.setItem(row, 8, QTableWidgetItem("-"))
                 self.table.setItem(row, 9, QTableWidgetItem(f"{invest_amt:,.0f}" if invest_amt > 0 else "-"))
@@ -188,7 +190,7 @@ def start_trading(self):
                     self.strategy.set_holding_start(coin)
                     self.strategy.clear_partial_profit(coin)
 
-                self.log(f"[{coin}] 목표가:{target_price:,.0f}, MA5:{ma5:,.0f}")
+                self.log(f"[{coin}] 목표가:{format_price(target_price)}, MA5:{format_price(ma5)}")
 
             except Exception as e:
                 self.log(f"[ERROR] {coin} 초기화 실패: {e}")
@@ -211,7 +213,7 @@ def start_trading(self):
         
         self.status_trading.setText("● 매매 중")
         _mark_status(self, "success")
-        self.status_realtime.setText(f"실시간: {len(self.universe)}종목 감시")
+        self.status_realtime.setText(f"실시간 시세: {len(self.universe)}종목 감시")
         
         self.log(f"🚀 자동매매 시작 (총 {len(self.universe)} 코인)")
         self.logger.info(f"매매 시작: {len(self.universe)} 코인")
@@ -234,7 +236,7 @@ def stop_trading(self):
     self.btn_stop.setEnabled(False)
     self.status_trading.setText("● 중지됨")
     _mark_status(self, "error")
-    self.status_realtime.setText("실시간: 비활성")
+    self.status_realtime.setText("실시간 시세: 비활성")
     
     self.log("⏹️ 매매가 중지되었습니다")
     self.logger.info("매매 중지")

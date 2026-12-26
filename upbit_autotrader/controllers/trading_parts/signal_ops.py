@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTableWidgetItem
 
 from upbit_autotrader.core.config import Config
@@ -12,6 +11,8 @@ from upbit_autotrader.strategies.meta_signal import (
     StrategyPerformanceTracker,
     evaluate_meta_signal,
 )
+from upbit_autotrader.ui.formatting import format_price
+from upbit_autotrader.ui.theme import trade_color
 
 
 def calculate_entry_score(self, ticker, curr_price, info, snapshot=None):
@@ -117,7 +118,7 @@ def on_price_update(self, prices):
                 price_item = QTableWidgetItem("-")
                 self.table.setItem(info["row"], 1, price_item)
                 info.setdefault("ui_items", {})["price"] = price_item
-            price_item.setText(f"{price:,.0f}")
+            price_item.setText(format_price(price))
 
             if info["state"] == "감시중" and info["qty"] == 0:
                 _check_buy_condition(self, ticker, price, info)
@@ -314,9 +315,9 @@ def _check_sell_condition(self, ticker, curr, info):
         info.setdefault("ui_items", {})["profit"] = profit_item
     profit_item.setText(f"{profit_rate:.2f}%")
     if profit_rate >= 0:
-        profit_item.setForeground(QColor("#e63946"))
+        profit_item.setForeground(trade_color("up"))
     else:
-        profit_item.setForeground(QColor("#4361ee"))
+        profit_item.setForeground(trade_color("down"))
 
     max_profit_item = info.get("ui_items", {}).get("max_profit")
     if max_profit_item is None:

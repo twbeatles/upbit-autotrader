@@ -13,27 +13,25 @@ class EmptyState(QWidget):
 
     def __init__(self, title: str, hint: str = "", parent=None) -> None:
         super().__init__(parent)
+        self.setObjectName("emptyState")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(
-            tokens.SPACE_LG, tokens.SPACE_LG, tokens.SPACE_LG, tokens.SPACE_LG
+            tokens.SPACE_MD, tokens.SPACE_XS, tokens.SPACE_MD, tokens.SPACE_XS
         )
-        layout.setSpacing(tokens.SPACE_XS)
+        layout.setSpacing(tokens.SPACE_XXS)
+        layout.addStretch(1)
 
         self.title_label = QLabel(title)
         self.title_label.setObjectName("emptyStateTitle")
-        title_font = self.title_label.font()
-        title_font.setPointSize(tokens.FONT_SECTION_TITLE)
-        title_font.setBold(True)
-        self.title_label.setFont(title_font)
+        self.title_label.setProperty("role", "title")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.title_label)
 
         self.hint_label = QLabel(hint)
         self.hint_label.setObjectName("emptyStateHint")
-        hint_font = self.hint_label.font()
-        hint_font.setPointSize(tokens.FONT_SECONDARY)
-        self.hint_label.setFont(hint_font)
+        self.hint_label.setProperty("role", "secondary")
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
         self.hint_label.setVisible(bool(hint))
         layout.addWidget(self.hint_label)
+        layout.addStretch(1)
