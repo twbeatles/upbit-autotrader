@@ -178,7 +178,16 @@ def _reserve_krw_for_buy(self, ticker, amount, session_id=0):
         pass
     available = _get_available_krw(self)
     if amount > (available + 1e-8):
-        return False
+        # ISSUE-007: TTL 캐시가 낡아 겹친 예약을 초과 판정했을 수 있으므로
+        # 캐시를 무효화하고 1회만 재조회한다. 그래도 부족하면 거부한다.
+        try:
+            self._balance_last_refresh_ts = 0.0
+            _refresh_cached_balance(self)
+        except Exception:
+            pass
+        available = _get_available_krw(self)
+        if amount > (available + 1e-8):
+            return False
     self._reserved_krw_by_ticker[ticker] = amount
     self._mark_reconciliation_dirty()
     return True

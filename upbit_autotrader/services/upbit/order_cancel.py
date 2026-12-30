@@ -129,12 +129,26 @@ class UpbitOrderCancelMixin:
         uuids: Optional[List[str]] = None,
         identifiers: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        """DELETE /v1/orders/uuids - 복수 주문 일괄 취소 (최대 20개)."""
+        """DELETE /v1/orders/uuids - 복수 주문 일괄 취소 (최대 20개).
+
+        공식 예제(``/v1/orders/uuids?uuids[]=...``)대로 쿼리 파라미터로만
+        전송한다. ``uuids``와 ``identifiers``는 동시에 지정할 수 없다.
+        """
+        if uuids and identifiers:
+            raise ValueError("uuids and identifiers cannot be specified simultaneously.")
         params: Dict[str, Any] = {}
         if uuids:
-            params["uuids[]"] = [str(u) for u in uuids if u]
+            cleaned = [str(u).strip() for u in uuids if str(u or "").strip()]
+            if len(cleaned) > 20:
+                raise ValueError("uuids cannot exceed 20 items per request.")
+            if cleaned:
+                params["uuids[]"] = cleaned
         elif identifiers:
-            params["identifiers[]"] = [str(i) for i in identifiers if i]
+            cleaned = [str(i).strip() for i in identifiers if str(i or "").strip()]
+            if len(cleaned) > 20:
+                raise ValueError("identifiers cannot exceed 20 items per request.")
+            if cleaned:
+                params["identifiers[]"] = cleaned
         if not params:
             return []
         res = self._request("DELETE", "/v1/orders/uuids", params=params, rate_group="order")

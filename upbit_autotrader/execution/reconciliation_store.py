@@ -70,12 +70,14 @@ class ReconciliationStore:
                         if dt is not None:
                             item[key] = dt
         twap_plans = payload.get("twap_buy_plans", {})
+        twap_sell_plans = payload.get("twap_sell_plans", {})
         return {
             "pending_orders": pending_orders if isinstance(pending_orders, dict) else {},
             "manual_review_queue": payload.get("manual_review_queue", {}) if isinstance(payload.get("manual_review_queue"), dict) else {},
             "orphan_events": payload.get("orphan_events", []) if isinstance(payload.get("orphan_events"), list) else [],
             "reserved_krw_by_ticker": payload.get("reserved_krw_by_ticker", {}) if isinstance(payload.get("reserved_krw_by_ticker"), dict) else {},
             "twap_buy_plans": twap_plans if isinstance(twap_plans, dict) else {},
+            "twap_sell_plans": twap_sell_plans if isinstance(twap_sell_plans, dict) else {},
             "active_session_id": int(payload.get("active_session_id", 0) or 0),
         }
 
@@ -95,12 +97,14 @@ class ReconciliationStore:
             pending_out = {}
 
         twap_plans = payload.get("twap_buy_plans", {})
+        twap_sell_plans = payload.get("twap_sell_plans", {})
         return {
             "pending_orders": pending_out,
             "manual_review_queue": payload.get("manual_review_queue", {}),
             "orphan_events": payload.get("orphan_events", []),
             "reserved_krw_by_ticker": payload.get("reserved_krw_by_ticker", {}),
             "twap_buy_plans": twap_plans if isinstance(twap_plans, dict) else {},
+            "twap_sell_plans": twap_sell_plans if isinstance(twap_sell_plans, dict) else {},
             "active_session_id": int(payload.get("active_session_id", 0) or 0),
             "saved_at": datetime.datetime.now().isoformat(),
         }

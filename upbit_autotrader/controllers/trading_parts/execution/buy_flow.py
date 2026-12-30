@@ -173,8 +173,18 @@ def execute_buy(self, ticker, curr_price):
         self.log(f"[{ticker}] 사용 가능 잔고 부족 (가용: {self._get_available_krw():,.0f}원)")
         return
 
+    import uuid as _uuid
+
+    from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+        _fn_supports_kw,
+    )
+
+    buy_client_id = f"buy-{_uuid.uuid4().hex[:16]}"
+    place_kwargs = {"session_id": session_id, "source": "auto_buy"}
+    if _fn_supports_kw(self._place_buy_order, "identifier"):
+        place_kwargs["identifier"] = buy_client_id
     try:
-        ok, result, err_msg = self._place_buy_order(ticker, bet_cash, session_id=session_id, source="auto_buy")
+        ok, result, err_msg = self._place_buy_order(ticker, bet_cash, **place_kwargs)
         if ok and result and "uuid" in result:
             if hasattr(self.order_service, "update_pending"):
                 self.order_service.update_pending(
@@ -204,9 +214,24 @@ def execute_buy(self, ticker, curr_price):
             self._release_reserved_krw(ticker)
             self.log(f"[ERROR] 매수 주문 실패: {err_msg} / {result}")
     except Exception as e:
-        self.order_service.clear_pending(ticker, side="BUY")
-        self._release_reserved_krw(ticker)
-        self.log(f"[ERROR] 매수 주문 실패: {e}")
+        from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+            _recover_uncertain_order,
+        )
+
+        recovered = _recover_uncertain_order(
+            self,
+            ticker,
+            side="BUY",
+            identifier=buy_client_id,
+            session_id=session_id,
+            source="auto_buy",
+            reserved_krw=bet_cash,
+            reason=f"buy_order_exception:{e}",
+        )
+        if not recovered:
+            self.order_service.clear_pending(ticker, side="BUY")
+            self._release_reserved_krw(ticker)
+            self.log(f"[ERROR] 매수 주문 실패: {e}")
         self.logger.error(f"매수 주문 실패 ({ticker}): {e}")
 
 
@@ -252,6 +277,15 @@ def check_buy_execution(self, ticker, uuid, retry_count=0, session_id=None):
                     session_id=session_id,
                     source="check_buy_execution",
                 )
+                return
+            # ISSUE-004: 비터미널 세션 불일치도 주기 리컨실(최대 10초)을 기다리지 않고
+            # 즉시 1회 재조회한다. singleShot 체인이 끊긴 상태라 직접 호출이 안전하다.
+            reconcile_now = getattr(self, "_reconcile_pending_orders", None)
+            if callable(reconcile_now):
+                try:
+                    reconcile_now(force=False)
+                except Exception:
+                    pass
             return
 
         if terminal_with_fill:

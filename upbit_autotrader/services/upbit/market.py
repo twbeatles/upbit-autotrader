@@ -176,20 +176,33 @@ class UpbitMarketMixin:
         self,
         markets,
     ):
-        """GET /v1/ticker - 종목 티커 상세 목록 조회 (등락률·고저가 포함, 증권앱 관심종목용)."""
+        """GET /v1/ticker - 종목 티커 상세 목록 조회 (등락률·고저가 포함, 증권앱 관심종목용).
+
+        ``markets``가 200개를 넘으면 공식 제한에 맞춰 분할 조회한다
+        (``get_current_price``와 동일한 청크 정책).
+        """
         if not markets:
             return []
-        market_str = ",".join(markets) if isinstance(markets, list) else str(markets).strip()
-        if not market_str:
+        if isinstance(markets, list):
+            tickers = [str(t).strip() for t in markets if str(t or "").strip()]
+        else:
+            single = str(markets).strip()
+            tickers = [single] if single else []
+        if not tickers:
             return []
-        res = self._request(
-            "GET",
-            "/v1/ticker",
-            params={"markets": market_str},
-            rate_group="quotation_ticker",
-            auth=False,
-        )
-        return list(res) if isinstance(res, list) else []
+        rows: List[Dict[str, Any]] = []
+        for idx in range(0, len(tickers), self.TICKER_CHUNK_SIZE):
+            chunk = ",".join(tickers[idx:idx + self.TICKER_CHUNK_SIZE])
+            res = self._request(
+                "GET",
+                "/v1/ticker",
+                params={"markets": chunk},
+                rate_group="quotation_ticker",
+                auth=False,
+            )
+            if isinstance(res, list):
+                rows.extend(row for row in res if isinstance(row, dict))
+        return rows
 
     def get_tickers_by_quote(
         self,

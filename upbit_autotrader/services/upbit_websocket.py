@@ -38,6 +38,8 @@ class UpbitWebSocketClient:
     MAX_PRIVATE_CONNECTIONS = 5
     # 기술적 지표 지원 범위 (국내 공지 2026-09-23): KRW 마켓, 5m/15m/60m/240m/1d.
     VALID_INDICATOR_TIMEFRAMES = ("5m", "15m", "60m", "240m", "1d")
+    # 캔들 WS 지원 범위 (공식 스펙: 1s + 1m/3m/5m/10m/15m/30m/60m/240m, 2025-05-12 확장).
+    VALID_CANDLE_UNITS = ("1s", "1m", "3m", "5m", "10m", "15m", "30m", "60m", "240m")
 
     def __init__(
         self,
@@ -54,6 +56,8 @@ class UpbitWebSocketClient:
         on_indicator: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_indicator_signal: Optional[Callable[[Dict[str, Any]], None]] = None,
         indicator_subscriptions: Optional[List[Dict[str, Any]]] = None,
+        on_candle: Optional[Callable[[Dict[str, Any]], None]] = None,
+        candle_subscriptions: Optional[List[Dict[str, Any]]] = None,
         ws_url: Optional[str] = None,
         on_error: Optional[Callable[[Exception], None]] = None,
     ):
@@ -70,6 +74,8 @@ class UpbitWebSocketClient:
         self.on_indicator = on_indicator
         self.on_indicator_signal = on_indicator_signal
         self.indicator_subscriptions = [dict(s) for s in (indicator_subscriptions or [])]
+        self.on_candle = on_candle
+        self.candle_subscriptions = [dict(s) for s in (candle_subscriptions or [])]
         self.ws_url = str(ws_url or "").strip() or None
         self.on_error = on_error
 
@@ -115,6 +121,10 @@ class UpbitWebSocketClient:
             fields.append({"type": "trade", "codes": codes})
         if self.on_orderbook is not None:
             fields.append({"type": "orderbook", "codes": codes})
+        for sub in self.candle_subscriptions:
+            fields.append(self._build_candle_field(sub, default_codes=codes))
+        if self.on_candle is not None and not self.candle_subscriptions:
+            fields.append({"type": "candle.1m", "codes": codes})
 
         # Private streams if keys available
         if self.access_key and self.secret_key:
@@ -130,6 +140,30 @@ class UpbitWebSocketClient:
 
         fields.append({"format": "DEFAULT"})
         return json.dumps(fields)
+
+    @classmethod
+    def _build_candle_field(cls, sub: Dict[str, Any], default_codes: Optional[List[str]] = None) -> Dict[str, Any]:
+        """캔들 구독 필드 생성 (candle.{unit}, 공개 엔드포인트용)."""
+        unit = str(sub.get("unit", "")).strip()
+        if not unit and isinstance(sub.get("type"), str):
+            raw_type = str(sub.get("type")).strip()
+            if raw_type.startswith("candle."):
+                unit = raw_type.split(".", 1)[1]
+        if unit not in cls.VALID_CANDLE_UNITS:
+            raise ValueError(
+                f"Unsupported candle unit {unit!r}. Supported: {list(cls.VALID_CANDLE_UNITS)}."
+            )
+        codes = sub.get("codes")
+        if isinstance(codes, str):
+            codes = [codes]
+        codes = [str(c).strip() for c in (codes or default_codes or []) if str(c or "").strip()]
+        if not codes:
+            raise ValueError("candle subscription requires at least one market code.")
+        field: Dict[str, Any] = {"type": f"candle.{unit}", "codes": codes}
+        for opt_key in ("is_only_snapshot", "is_only_realtime"):
+            if opt_key in sub:
+                field[opt_key] = bool(sub[opt_key])
+        return field
 
     @classmethod
     def _build_indicator_field(cls, sub: Dict[str, Any]) -> Dict[str, Any]:
@@ -318,6 +352,12 @@ class UpbitWebSocketClient:
                     self.on_indicator_signal(data)
                 except Exception as e:
                     logger.warning(f"Error in on_indicator_signal callback: {e}")
+        elif msg_type.startswith("candle."):
+            if self.on_candle:
+                try:
+                    self.on_candle(data)
+                except Exception as e:
+                    logger.warning(f"Error in on_candle callback: {e}")
 
     def _on_ws_error(self, ws: Any, error: Any) -> None:
         self._is_connected = False

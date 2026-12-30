@@ -174,20 +174,25 @@ def _reconcile_pending_orders(self, force=False):
 
 
 def _resume_restored_twap_plans(self):
-    # ISSUE-007: 재시작 후 복원된 TWAP 잔여 계획은 BUY pending이 없을 때만
+    # ISSUE-007: 재시작 후 복원된 TWAP 잔여 계획은 BUY/SELL pending이 없을 때만
     # 현 세션으로 이어받아 스케줄한다. 세션이 바뀌면 기존 slice 타이머의
     # session_id가 어긋나 stall되므로 여기서 갱신한다.
-    plans = getattr(self, "_twap_buy_plans", None) or {}
+    _resume_twap_side(self, "_twap_buy_plans", "_schedule_next_twap_buy_slice", "BUY")
+    _resume_twap_side(self, "_twap_sell_plans", "_schedule_next_twap_sell_slice", "SELL")
+
+
+def _resume_twap_side(self, attr, scheduler_name, side):
+    plans = getattr(self, attr, None) or {}
     if not plans or not bool(getattr(self, "is_running", False)):
         return
-    schedule = getattr(self, "_schedule_next_twap_buy_slice", None)
+    schedule = getattr(self, scheduler_name, None)
     if not callable(schedule):
         return
     active_session = int(getattr(self, "_active_session_id", 0) or 0)
     has_pending = getattr(getattr(self, "order_service", None), "has_pending", None)
     for ticker in list(plans.keys()):
         try:
-            if callable(has_pending) and has_pending(ticker, side="BUY"):
+            if callable(has_pending) and has_pending(ticker, side=side):
                 continue
             plan = plans.get(ticker)
             if isinstance(plan, dict):

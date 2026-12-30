@@ -1,601 +1,210 @@
-# Upbit Pro Algo-Trader — 기능 및 런타임 안정성 감사 보고서
+# Upbit Pro Algo-Trader 기능 및 런타임 안정성 감사 보고서
 
-- 기준일: 2026-12-26 (UTC)
-- 대상: `C:\twbeatles-repos\upbit-autotrader` (Windows, Python 3.15 ARM64 환경에서 감사)
-- 원칙: 제품 코드는 수정하지 않고 보고서만 작성함. 운영 데이터를 바꾸지 않았고, 감사에 불필요한 패키지를 설치하지 않았음.
-- 판단 기준: Confirmed(재현 테스트 또는 구체적 실행 경로로 확인), Likely(코드 근거는 강하나 실행·재현에 제약),
-  Speculative(가설, 별도 분리). 심각도는 Critical / High / Medium / Low.
+- 기준일: 2026-12-30 (UTC)
+- 대상: `C:\twbeatles-repos\upbit-autotrader` (Windows, Python 3.15 환경에서 감사)
+- 원칙: 제품 코드는 수정하지 않고 보고서만 작성함. 운영 데이터를 바꾸지 않았고 감사에 불필요한 패키지를 설치하지 않음
+- 판단 기준: Confirmed(재현 테스트 또는 구체적 실행 경로로 확인), Likely(코드 근거는 강하지만 실제 실행/재현에 제약), Speculative(추가 검증이 필요한 가설). 심각도는 Critical / High / Medium / Low이며 수정 우선순위와 분리 판단
+- 베이스라인: 작업 트리에 이전 작업의 미커밋 변경이 포함되어 있음. `git status` 기준 수정 파일은 `controllers/trading_parts/order_api/query.py`, `services/upbit/account.py`, `services/upbit/market.py`, `services/upbit/order_cancel.py`, `services/upbit/order_query.py`, `services/upbit_websocket.py`이며, 신규 파일은 `tests/test_upbit_api_doc_parity_fixes.py`임. 본 감사는 이 현재 트리를 기준으로 수행했고, 아래 Findings는 해당 미커밋 변경과 무관한 문제를 다룸
 
-## 1. Executive Summary — 전체 상태·위험도·중요 문제
+## 1. Executive Summary — 전체 상태·위험도·중요한 문제·데이터 손상 가능성
 
-전체적으로 주문·리스크·레짐·복구 파이프라인이 실제로 이어져 있고,
-전체 테스트 280개 통과·5개 스킵, pyright 오류 0건으로 기본 체력은 양호하다.
-치명적(Critical: 자금 유실·대규모 장애로 직결되는 확정 결함)은 확인되지 않았다.
+전체적으로 주문·리스크·레짐·리컨실리에이션의 뼈대가 실제로 이어져 있고, 전체 테스트는 353건 통과·5건 스킵으로 녹색이다. 치명적(Critical)으로 단정할 문제는 확인되지 않았다.
 
-다만 청산(exit) 경로를 막을 수 있는 두 가지 구조적 문제가 확인됐다.
-첫째, 종목당 pending 슬롯이 하나라 매수 대기 중에 같은 종목 매도(손절·익절·긴급청산)가 차단된다.
-둘째, 가격 피드가 멈추면 신규 진입뿐 아니라 청산 판단 자체가 동결되고, 스레드 재시작도 1회만 시도된다.
-두 문제 모두 손실이 커지는 방향으로만 작동할 수 있어 우선순위가 가장 높다.
-그다음으로 수동 주문(티켓·행 퀵버튼·긴급청산 일부)이 자동매매 경로와 달리
-`orders/chance` 사전검증을 우회한다는 점이 확인됐다. 거래소 거부로 귀결되는 수준이지만,
-최소주문금액·거래중지 마켓 같은 실패를 사전에 걸러내지 못한다.
+다만 청산(exit) 경로를 막을 수 있는 구조적 문제 2가지가 확인됐다. 첫째, 매도 사전검증이 거래소 최소주문금액을 매수 때와 다르게 다루고, 기준가가 0이면 하한 검사를 그대로 통과시킨다. 둘째, 주문 호출 예외 경로에서 pending을 무조건 청산해서 거래소에 살아 있는 실주문이 고아가 될 수 있다. 추가로 복구 저장 OFF 종료 시 운영 메타데이터가 버려지는 문제가 확인됐다.
 
-데이터 손상 가능성은 낮다. JSON 영속화는 원자적 쓰기(`tmp` + `os.replace`)를 공유 헬퍼로 통일했고,
-재시작 복구·수동검토 큐·주문 라이프사이클 로그가 갖춰져 있다.
-예외는 리포트·CSV 같은 비원자 저장, 고정 파일명 덮어쓰기, 복구 저장 OFF 설정 같은 가장자리 경로다.
+데이터 손상 가능성은 제한적이다. 거래 히스토리·설정·리컨실리에이션 저장은 모두 원자 저장(tmp + `os.replace`)을 사용한다. 단, 복구 저장 OFF 상태로 종료하면 수동검토큐·고아 이벤트·TWAP 계획이 버려진다(거래소 실주문 자체는 다음 시작 시 자동 복구로 다시 올라오므로 자금 관점 손실이 아니라 운영 메타데이터 유실이다).
 
-| ID | 심각도 | 신뢰도 | 한 줄 요약 |
-|---|---|---|---|
-| ISSUE-002 | High | Confirmed | 단일 pending 슬롯이 같은 종목 매도를 막음 |
-| ISSUE-005 | High | Confirmed | 피드 stale 시 청산 판단 동결, 재시작 1회 |
-| ISSUE-001 | Medium | Confirmed | 티켓·퀵주문이 chance 사전검증 우회 |
-| ISSUE-003 | Medium | Confirmed | 수동검토 해제가 pending을 남김 |
-| ISSUE-004 | Medium | Confirmed/Likely | 복구 저장 OFF·비정상 종료 시 상태 소실 |
-| ISSUE-006 | Medium | Confirmed | 레짐 fail-closed가 일부 요소만 검사 |
-| ISSUE-007 | Medium | Confirmed | TWAP 슬라이스 검증·영속화 공백 |
-| ISSUE-008 | Medium | Confirmed | 예약금 덮어쓰기·캐시 잔고 기반 과다예약 |
-| ISSUE-009 | Medium | Likely | 주문 재시도 멱등성 한계 |
-| ISSUE-010 | Medium | Confirmed | 지표 WS 종료 누락·스레드 재시작 경합 |
-| ISSUE-011 | Medium | Confirmed | 시작 시 UI 스레드 동기 네트워크 |
-| ISSUE-012 | Low | Confirmed | CWD 상대경로·고정 리포트명·CSV 비원자 |
-| ISSUE-013 | Low | Confirmed | Discord 웹훅 평문 저장 |
+가장 먼저 수정할 문제는 [ISSUE-001], [ISSUE-002], [ISSUE-003]이다. 근거는 9절에 정리했다. ([ISSUE-005]는 2026-12-30 재검증에서 오탐으로 철회했다.)
 
-## 2. Project Understanding — 목적·구조·실행 흐름·저장·의존성
+## 2. Project Understanding — 목적·구조·실행 흐름·저장 방식·외부 의존성
 
-이 프로젝트는 업비트 OpenAPI 기반 24시간 퀀트 자동매매 데스크톱 앱이다.
-진입점은 [upbit_trader.py](/C:/twbeatles-repos/upbit-autotrader/upbit_trader.py) 한 줄이며,
-실체는 `UpbitProTrader` 파사드([trader.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/app/trader.py:38))와
-컨트롤러 파사드(`trading_controller.py`, `ui_controller.py` 등)다.
-실제 로직은 `controllers/trading_parts/`(주문·체결·리스크·신호·수명주기),
-`controllers/ui_parts/`(티켓·행버튼·고급탭), `services/upbit/*`(네이티브 REST),
-`runtime/*(QThread)`, `market_regime/`, `risk/`, `execution/`,
-`strategies/`, `services/paper_order_service.py`에 나뉘어 있다.
+이 프로젝트는 Upbit OpenAPI 기반 24시간 퀀트 자동매매 데스크톱 앱이다. 변동성 돌파 등 7대 전략(단일/앙상블), 시장 레짐 필터, 다층 리스크, TWAP 분할 주문, 미체결 자동 복구, 페이퍼 트레이딩·백테스팅을 하나의 PySide6 데스크톱 앱에 넣는 것이 목적이다. 주문 티켓·입출금 조회·프리셋·트레이 상주가 포함된다.
 
-핵심 흐름은 입력 → 검증 → 핵심 로직 → 상태 변경 → 외부 반영 → 결과·오류 처리 순이다.
-자동매수는 `on_price_update`(Signal) → `_check_buy/sell_condition` → 리스크·레짐·호가 가드 →
-`_validate_live_order_request` → `_reserve_krw_for_buy` → `_place_*_order` →
-`mark_pending` + `transition_pending(wait)` + `_mark_reconciliation_dirty` →
-`QTimer.singleShot(2000)` 폴링(`check_buy/sell_execution`) → 체결 반영·`add_trade_record` →
-디바운스 저장(`HISTORY_FLUSH_DEBOUNCE_MS` 1000ms)이다.
-수동 주문은 티켓·행버튼·일괄·긴급청산에서 같은 `_place_*`로 합류하지만,
-사전검증 호출 여부가 경로마다 다르다(ISSUE-001).
+구조는 파사드 2개가 중심이다. `upbit_autotrader/controllers/trading_controller.py`가 매매 파사드이고 실제 로직은 `controllers/trading_parts/`(account, lifecycle, order_api, execution, signal, risk 등)에 있다. `controllers/ui_controller.py`는 UI 파사드이다. 진입점은 `upbit_trader.py`에서 `upbit_autotrader/app/trader.py`의 `main()`을 호출하는 단일 경로다. 앱 부트스트랩은 `app/bootstrap_ops.py`, 스레드 수명주기는 `app/runtime_ops.py`가 담당한다.
 
-상태 저장은 전부 CWD 상대경로 JSON이다.
-`upbit_settings.json`(v2, API 키만 DPAPI 암호화),
-`trade_history.json`(디바운스 + `write_json_atomic`),
-`reconciliation_state.json`(dirty 플래그 + 5초 주기·종료 시 강제 저장),
-`strategy_performance.json`(원자 저장),
-`logs/order_lifecycle.jsonl`(append)이다.
-외부 의존성은 업비트 REST·WebSocket(public/private/info), Alternative Fear & Greed,
-ETF 플로우(기본 OFF), Discord 웹훅, OS별 파일 열기다.
-신규 안전 기능은 기본 OFF(레짐 필터·fail-closed·호가 가드·TWAP·메타 신호)라서,
-기본값 상태의 앱은 레거시 목표가·리스크 한도 중심으로 동작한다.
+실행 흐름은 다음과 같다. 시작 시 `session_ops.start_trading`이 코인 입력 검증 → 계좌 보유 동기화 → 유니버스 구성(동기/비동기, 실패 시 동기 폴백) → 가격 스레드·레짐 스레드 시작 순으로 돈다. 가격은 `runtime/price_thread.py`가 WebSocket 우선·4초 무수신 시 REST 폴백으로 `signal_ops.on_price_update`에 뿌리고, 매수/매도 조건이 맞으면 `execution/buy_flow.py`·`execution/sell_flow.py`가 예약금 확보 → `orders/chance` 사전검증 → 발주 → pending 등록 → `QTimer.singleShot(2000)` 체결 확인 체인으로 이어진다. 미체결은 10초 주기(`core/config.py:270`, `PENDING_RECONCILE_INTERVAL_MS = 10000`)로 `_reconcile_pending_orders`가 재조회하고, 90초(`core/config.py:272`, `PENDING_STALE_TIMEOUT_SEC = 90`)를 넘기면 타임아웃 해소 절차를 탄다.
 
-## 3. Audit Coverage & Limitations — 확인 범위·도구·한계
+저장 방식은 전부 로컬 JSON이다. 설정(`upbit_settings.json`, 스키마 v2, DPAPI 암호화), 거래 히스토리(`trade_history.json`, 디바운스 flush), 리컨실리에이션(`reconciliation_state.json`), 전략 성과(`strategy_performance.json`)가 있다. 히스토리·설정·리컨실리에이션은 `services/atomic_file.py`의 원자 저장을 공유한다. DB·마이그레이션·ORM은 없다.
 
-CodeGraph MCP(`codegraph_explore`)를 우선 사용해 진입점, 주문 배치, 검증,
-pending 라이프사이클, reconciliation, 설정·DPAPI, 가격·레짐 스레드, 재시도·레이트리밋,
-원자 저장, 매수·매도 플로우, TWAP, WebSocket, 티켓·행버튼을 추적했다.
-인덱스가 `price_updated` 같은 Signal 이름 일부를 찾지 못한 구간은
-`muse.search`와 `muse.read_file`로 직접 교차 검증했다.
-대체 분석 방법을 쓴 위치는 본문에 밝혀 둔다(예: Signal 연결은 `runtime_ops.py` 직접 확인).
+외부 의존성은 Upbit REST/WebSocket(JWT HS256, `services/upbit/` 네이티브 클라이언트와 `pyupbit` 폴백), 공포·탐욕 지수·ETF flow 등 레짐 외부 API, Discord 웹훅·Telegram·SMTP 알림, PySide6-Fluent-Widgets UI 스택이다. 네트워크 타임아웃은 REST 10초(`services/upbit/client.py:42`), 레짐 프로바이더 10초, Discord 10초, Telegram 5초, SMTP 10초로 걸려 있다.
 
-실행한 검증은 다음과 같다. 수치는 pytest 자체 요약줄을 그대로 인용한다.
+## 3. Audit Coverage & Limitations — 확인한 모듈, 분석 도구, 수행한 테스트, 미확인 영역
 
-```text
-23 passed in 6.10s
-```
+CodeGraph MCP(`codegraph_explore`)를 우선 사용했고 정상 동작했다. 진입점·주문 배치·재시도·리컨실리에이션·설정 저장·세션 시작/중지·가격 스레드 흐름을 호출자/호출 관계와 함께 조회한 뒤, 지목된 파일은 원문으로 다시 읽어 교차 검증했다. 대체 분석 수단이 필요할 정도의 도구 장애는 없었다.
 
-```text
-25 passed in 1.04s
-```
+확인한 모듈은 진입점(`app/trader.py`, `app/bootstrap_ops.py`, `app/runtime_ops.py`), 세션(`trading_parts/session_ops.py`), 주문 검증·실행·TWAP·리컨실(`execution/validation.py`, `execution/buy_flow.py`, `execution/sell_flow.py`, `execution/twap.py`, `execution/reconcile.py`, `execution/ws_events.py`는 호출 관계만), 주문 API(`order_api/placement.py`, `order_api/query.py`, `order_api/retry.py`, `order_api/cancel.py`), 잔고·예약금(`account_ops.py`), 영속화(`services/settings_store.py`, `services/security.py`, `services/atomic_file.py`, `execution/reconciliation_store.py`, `controllers/history_controller.py`), 스레드(`runtime/price_thread.py`, `runtime/market_regime_thread.py`, `runtime/universe_init_thread.py`는 호출 관계만), 알림(`notifications/notifiers.py`), 주문티켓(`ui_parts/order_ticket_ops.py`), 파일 열기(`ui/file_opener.py`), 설정(`controllers/settings_controller.py` 일부), 코어(`core/config.py`, `core/tick_rules.py`), 페이퍼(`services/paper_order_service.py`)이다.
 
-```text
-280 passed, 5 skipped, 1 warning in 3.64s
-```
+수행한 테스트는 `python -m pytest -q` 전체 실행 1회(353건 통과·5건 스킵, 경고 1건)뿐이다. 재현 스크립트 성격으로는 방향별 pending 슬롯 독립성을 `UpbitOrderService` 직접 실행으로 1건 확인했다(BUY pending 상태에서 SELL pending 없음·BUY pending 있음·슬롯 `KRW-BTC::BUY`). pyright·ruff·pre-commit은 이번 감사에서 실행하지 않았으므로 그 결과를 사실처럼 서술하지 않는다. 실거래·실API 호출·장시간 구동·GUI 실기동 검증은 하지 않았다.
 
-```text
-0 errors, 0 warnings, 0 informations
-```
-
-차례로 주문 안정성·주문 플로우·복구·실행모델 4종,
-레짐·리스크·포지션사이징·호가·가격스레드·보안·문서가드 8종,
-전체 스위트, pyright 결과다.
-(PowerShell이 pytest의 stderr 경고를 NativeCommandError로 감쌌지만,
-pytest 요약줄 기준으로는 전부 통과다.)
-
-미확인 영역은 실제 업비트 실주문(키·자금이 없어 미수행),
-GUI 수동 조작, `kill -9` 크래시 재현, macOS·Linux 실행,
-장시간 소크·부하·동시성 soak이다.
-따라서 재시도 중복주문 같은 교환기 의존 이슈는 Likely로만 판단했다.
-기존 `PROJECT_AUDIT.md`·`PROJECT_AUDIT_BUILD.md` 잔재는 근거로 쓰지 않았다.
-`AGENTS.md`는 저장소에 존재하지 않아 `CLAUDE.md`·`GEMINI.md`·`README.md`·
-설정·스펙(`specs/001-ui-ux-overhaul/followups.md`,
-`IMPLEMENTATION_GAP_REVIEW_2026-04-27.md`,
-`PYUPBIT_DEPENDENCY_REVIEW.md`)을 기준으로 삼았다.
+미확인 영역은 `execution/ws_events.py` 본문, `market_regime/providers/` 내부 판정 로직, `strategies/` 엔진 상세, `backtesting/engine.py` 수치 정확도, `batch_controller.py`·긴급청산 전체 경로, Qt 위젯 초기화 순서 의존성이다. 아래 Findings는 확인한 범위에서만 단정한다.
 
 ## 4. Findings
 
-### [ISSUE-001] 수동 주문 경로가 `orders/chance` 사전검증을 우회함
+### [ISSUE-001] 매도 사전검증이 거래소 최소주문금액을 무시하고 기준가 0이면 검사를 통과시킨다
 
-- 위치: [order_ticket_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/ui_parts/order_ticket_ops.py:306)
-  `submit_ticket_order` / [row_action_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/ui_parts/row_action_ops.py:69)
-  `row_quick_buy`·`row_quick_sell` / [placement.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/order_api/placement.py:15)
-  `_place_buy_order`·`_place_sell_order`
-- 심각도 및 우선순위: Medium / 높음(사용자 자금이 직접 오가는 수동 경로라 수정 우선순위는 높음)
+- 위치: `upbit_autotrader/controllers/trading_parts/execution/validation.py:67-79` / 함수 `_validate_live_order_request` / 호출자 `execution/buy_flow.py`, `execution/sell_flow.py`, `ui_parts/order_ticket_ops.py`
+- 심각도 및 우선순위: Medium / 1순위
 - 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  자동매수는 [buy_flow.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/execution/buy_flow.py:114)와
-  [sell_flow.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/execution/sell_flow.py:54)에서
-  `_validate_live_order_request`를 호출하지만,
-  티켓은 종목·금액 양수 여부와 지정가 차단만 확인하고 곧바로 `_place_*`를 호출한다.
-  행 퀵버튼도 같은 티켓 함수로 위임하므로 동일하다. 배치 매수는 검증한다
-  ([batch_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/batch_parts/batch_ops.py:232)).
-- 실제 영향:
-  최소주문금액 미달·거래중지 마켓·미지원 주문타입이 클라이언트에서 걸러지지 않고 거래소까지 간다.
-  실패 응답에는 `uuid`가 없어 pending이 남지 않으므로 유령 pending은 생기지 않지만,
-  사용자는 거부 후에야 이유를 알게 된다. 매도 추정가(`qty × ref_price`) 검사도 건너뛴다.
-- 코드·테스트 근거:
-  `submit_ticket_order` 306~343행에 검증 호출이 없고,
-  `placement.py` 15~93행에도 검증 호출이 없다.
-  `validation.py` 52~81행의 마켓상태·`min_total`·주문타입 검사는 자동·배치 경로에서만 탄다.
-  기존 테스트는 티켓 버튼 활성 상태 위주라 이 분기를 보호하지 않는다.
-- 반증 검토 및 보호 장치:
-  거래소 최종 거부가 있어 자금 집행으로 이어지지는 않는다.
-  지정가 티켓은 버튼 비활성화 + 명시적 차단 메시지로 막힌다.
-  그러나 최소금액·마켓상태는 보호 장치가 없다.
-- 호출 관계 및 영향 범위:
-  티켓·행버튼·(최유리 포함) 모든 수동 단건 주문이 영향권이다.
-  자동매매·배치 매수에는 영향이 없다.
-- 권장 수정 방향:
-  `submit_ticket_order` 진입점에서 매수면 `notional_krw=amount`,
-  매도면 `qty=amount, ref_price=현재가`로 같은 validator를 호출하고,
-  실패 시 상태 라벨에 사유를 표시한다. `order/test` dry-run과는 별개로 유지한다.
-- 회귀 테스트:
-  모의 chance에서 `market.state=suspended`·`min_total=6000`·금액 5000원을 티켓 함수에 넣으면
-  주문 API 호출 없이 `False`와 사유 문자열이 반환돼야 한다.
+- 문제 및 발생 조건: 매수는 `orders/chance` 응답의 `market.bid.min_total`을 읽어 비교하는데(`_extract_min_total`), 매도는 하드코딩 5000원을 쓰고 추정치(`qty × ref_price`)가 0 이하면 검사를 건너뛴다. 티켓 매도에서 현재가 조회가 실패하면 `ref_price`가 0이 되어(`order_ticket_ops.py:291-310`, `_ticket_ref_price`가 0 반환) 먼지(dust) 매도가 검증 없이 거래소로 나간다.
+- 실제 영향: 자금 손실이 아니라 주문 거절·로그 소음이다. 서버가 막아주므로 체결되지는 않지만, 자동매매·티켓·퀵버튼이 공유하는 게이트의 비대칭이라 발생 빈도가 높다.
+- 코드·테스트 근거: `validation.py:70-71` 매수 분기 vs `76-79` 매도 분기. 매도 분기에 `chance`의 ask 측 `min_total`을 읽는 코드가 없다. 관련 테스트(`test_order_stability.py` 등)는 매수 하한 위주로 커버한다.
+- 반증 검토 및 보호 장치: 거래소 서버가 최종적으로 거절하므로 오체결로 이어지지 않는다. `chance` 호출 실패 시 검증을 통과시키는 fail-open(`52-61`)은 별도 판단이다.
+- 호출 관계 및 영향 범위: 자동매도·부분익절·티켓·행 퀵버튼 전부 같은 함수를 쓰므로 수정 1건으로 전 경로가 고쳐진다.
+- 권장 수정 방향: 매도 분기도 `chance` 응답의 ask 측 `min_total`을 읽도록 `_extract_min_total(chance, "ask", ...)`을 사용하고, 추정치 계산이 불가능하면(0 이하) 차단하거나 경고 후 차단하도록 바꾼다.
+- 회귀 테스트: 입력 조건은 (a) ask `min_total`=5000인 chance에 4999원 상당 매도 → 차단 기대, (b) `ref_price`=0인 티켓 매도 → 차단 또는 명시 경고 기대, (c) 정상 금액 → 통과 기대이다.
 
-### [ISSUE-002] 종목당 pending 1슬롯이 같은 종목 매도(손절)를 막음
+### [ISSUE-002] 주문 호출 예외 경로에서 pending을 무조건 청산해 실주문이 고아가 될 수 있다
 
-- 위치: [order_service.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/services/order_service.py:28)
-  `pending_orders: Dict[ticker, ...]` / [buy_flow.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/execution/buy_flow.py:42)
-  / [sell_flow.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/execution/sell_flow.py:33)
-  / [batch_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/batch_parts/batch_ops.py:359)
-- 심각도 및 우선순위: High / 최우선
+- 위치: `upbit_autotrader/controllers/trading_parts/execution/sell_flow.py:89-92` / 함수 `execute_sell` (매수 측 `buy_flow.py`의 대응 경로는 이번 감사에서 미확인)
+- 심각도 및 우선순위: Medium / 1순위
+- 신뢰도: Confirmed(구체적 실행 경로 확인, 발현에는 응답 유실 레이스가 필요)
+- 문제 및 발생 조건: `_place_sell_order` 내부의 확인-우선(`confirm-first`) 재발행이 두 번 다 예외로 끝나면 예외가 `execute_sell`까지 올라오고, `except` 블록이 `clear_pending(ticker, side="SELL")`을 무조건 실행한다. 두 번의 시도 사이에 거래소가 주문을 접수했는데 응답만 유실된 경우, 살아 있는 실주문이 pending 추적에서 빠진다.
+- 실제 영향: 고아 주문은 주기 리컨실(10초) 대상에서 제외되고 수동검토큐에도 안 올라가며, 다음 시작 시 자동 복구(`_recover_exchange_open_orders`) 때까지 방치된다. 발현 조건이 좁지만 방향이 자금 직결이다.
+- 코드·테스트 근거: `placement.py:261-308`의 `_create_order_confirm_first`는 1차 실패 후 identifier 조회 → 없으면 같은 identifier로 1회 재발행하고, 그래도 실패하면 예외를 올린다. `sell_flow.py:89-92`는 그 예외를 받아 pending만 지운다. `reconcile.py:117-173`은 pending 목록 기준으로만 돌므로 지워진 주문은 못 본다.
+- 반증 검토 및 보호 장치: identifier 멱등키로 중복 발행을 막으므로 2중 주문은 아니다. 시작 시 전수 재조회가 최후 안전망이다. 테스트는 정상 체결·취소 경로 위주이며 이중 응답-유실 주입 테스트는 없다.
+- 호출 관계 및 영향 범위: `execute_sell`·`_execute_partial_sell`이 같은 패턴을 공유한다. 매수 측도 동일 구조일 가능성이 높아 함께 점검이 필요하다.
+- 권장 수정 방향: 예외 블록에서 무조건 청산하지 말고 identifier로 1회 더 조회한 뒤, 찾으면 pending을 유지하고 리컨실에 맡기고, 못 찾았을 때만 수동검토큐에 등록한다.
+- 회귀 테스트: 발주 함수가 2회 연속 예외를 던지되 2번째 시도 전에 거래소에 동일 identifier 주문이 존재하는 조건 → pending 유지 또는 수동검토 등록 기대, 무조건 청산 금지이다.
+
+### [ISSUE-003] 복구 저장 OFF로 종료하면 수동검토큐·고아 이벤트·TWAP 계획이 버려진다
+
+- 위치: `upbit_autotrader/controllers/trading_parts/lifecycle_ops.py:178-227` / 함수 `_persist_reconciliation_state`, `_load_reconciliation_state`
+- 심각도 및 우선순위: Medium / 2순위
 - 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  pending은 종목 키 1개라 매수·매도 방향을 가리지 않고 `has_pending`이면 전부 차단된다.
-  매수 주문이 `wait`에 머무는 동안 같은 종목의 손절·익절·긴급청산이 모두 건너뛰어진다.
-  긴급청산은 명시적으로 스킵 로그만 남긴다.
-- 실제 영향:
-  체결 지연·거래소 점검·타임아웃 상황에서 청산이 최대 `PENDING_STALE_TIMEOUT_SEC`(90초) 이상 늦어질 수 있다.
-  급락장에서 손실이 커지는 방향이다. 폴링(`check_*_execution`)이 해소하면 풀리므로 영구 교착은 아니다.
-- 코드·테스트 근거:
-  `mark_pending` 37~69행이 종목 키로 덮어쓰고,
-  매수·매도·긴급청산 진입부가 방향 구분 없이 차단한다.
-  `test_order_stability.py`의 `clear_pending_if_uuid` 테스트는 오삭제 방지만 보호하고,
-  반대방향 차단 자체는 의도된 동작으로 굳어 있다.
-- 반증 검토 및 보호 장치:
-  동일 종목 중복 매수를 막는 원래 목적은 정당하다.
-  타임아웃 해소(`_resolve_timeout_pending` → 취소·재조회·수동검토)가 있어 영구 잠금은 아니다.
-  그러나 해소까지 청산이 막힌다는 점은 보호 장치가 커버하지 않는다.
-- 호출 관계 및 영향 범위:
-  자동매수·자동매도·부분익절·TWAP·외부주문·긴급청산 전부 같은 슬롯을 공유한다.
-  보유 종목이 많은 계좌일수록 한 종목 교착의 파급이 크다.
-- 권장 수정 방향:
-  슬롯을 `(ticker, side)`로 분리하거나, 최소한 SELL 계열은 BUY pending과 별개로 허용한다.
-  부분체결 잔량과 예약금 귀속을 방향별로 나누는 작업이 선행돼야 한다.
-- 회귀 테스트:
-  BUY pending이 있는 종목에 시장가 매도를 요청하면 차단되지 않고 별도 pending으로 접수되며,
-  두 pending이 서로의 `clear_pending_if_uuid`로 지워지지 않아야 한다.
+- 문제 및 발생 조건: `persist_reconciliation_state`가 OFF이면 종료 시(`force=True`) 최소 pending만 저장하고 수동검토큐·고아·예약금·TWAP은 빈 값으로 저장한다. 다음 시작 때도 OFF이면 pending만 복원하고 나머지는 복원하지 않는다.
+- 실제 영향: 운영 메타데이터 유실이다. 거래소 실주문은 시작 시 `_recover_exchange_open_orders`로 다시 수동검토에 오르므로 자금이 증발하지는 않는다. 다만 타임아웃 사유·수동검토 맥락·TWAP 잔여 계획은 사라진다.
+- 코드·테스트 근거: `lifecycle_ops.py:183-197`(최소 저장), `207-227`(OFF 시 pending만 복원). 기본값은 ON(`core/config.py`의 `DEFAULT_PERSIST_RECONCILIATION_STATE`, 부트스트랩 63행)이라 사용자가 끄지 않으면 맞지 않는다.
+- 반증 검토 및 보호 장치: 시작 시 전수 재조회가 실주문 세트를 복원한다. 페이퍼 모드는 제외된다.
+- 호출 관계 및 영향 범위: `closeEvent` → `_persist_reconciliation_state(force=True)` → 다음 시작 `_load_reconciliation_state`로 이어진다.
+- 권장 수정 방향: OFF의 의미를 바꾸지 않더라도 종료 시점에 한해 수동검토큐까지 포함하는 `force` 저장을 하거나, OFF 종료 시 사용자에게 검토큐가 버려짐을 명시 경고한다.
+- 회귀 테스트: OFF 상태에서 수동검토 1건·TWAP 계획 1건을 두고 종료 저장 후 재시작 로드 → 현재 동작은 둘 다 소실(버그 확인용), 수정 후에는 보존 또는 명시 경고 기대이다.
 
-### [ISSUE-003] 수동검토 해제가 pending을 그대로 남김
+### [ISSUE-004] 세션 불일치 비터미널 pending이 재스케줄 없이 10초 리컨실에만 의존한다
 
-- 위치: [manual_review_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/manual_review_ops.py:173)
-  `resolve_selected_manual_review`
-- 심각도 및 우선순위: Medium / 높음
+- 위치: `upbit_autotrader/controllers/trading_parts/execution/buy_flow.py:245-255` / 함수 `check_buy_execution` (매도 측은 이번 감사에서 원문 미확인)
+- 심각도 및 우선순위: Low / 3순위 이후
 - 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  해제 동작은 큐에서 항목만 빼고(`pop`), `clear_pending`·`transition`을 호출하지 않는다.
-  로그도 "pending 유지"를 명시한다. 운영자가 해결했다고 봐도 슬롯은 여전히 막혀 있다.
-- 실제 영향:
-  이후 같은 종목 주문이 계속 차단되고, 다음 reconcile이 같은 주문을 다시 수동검토로 올릴 수 있다.
-  실제 체결 상태와 화면(큐 비움)이 어긋난다.
-- 코드·테스트 근거:
-  186~199행이 큐 제거·dirty 표시·이벤트·로그만 수행한다.
-  재조회(`requery_*`)는 terminal 감지 시 `_reconcile_terminal_pending`으로 잇지만,
-  해제에는 그런 분기가 없다.
-- 반증 검토 및 보호 장치:
-  만보기 방지용으로 pending을 남긴 의도일 수 있으나, UI 문구·라벨에 그 경고가 없다.
-  재조회 후 해제를 유도하는 가드도 없다.
-- 호출 관계 및 영향 범위: Ops 탭 수동검토 큐 → `order_service` 슬롯 → 이후 전 주문 경로.
-- 권장 수정 방향:
-  해제 시 거래소 상태를 1회 재조회하고, terminal이면 reconcile로 잇고,
-  미확인이면 "pending 유지 해제"와 "주문 취소 후 해제"를 분리 버튼으로 제공한다.
-- 회귀 테스트:
-  `done` 상태 주문의 큐 항목을 해제하면 pending이 사라지고 universe 상태가 갱신되며,
-  `wait` 상태 주문은 기본 해제에서 pending이 유지되고 경고가 표시돼야 한다.
+- 문제 및 발생 조건: `session_id`가 바뀌었는데 주문 상태가 터미널(`done`/`cancel`)이 아니면 그냥 `return`한다. 2초 `singleShot` 체인이 끊기고, 다음 조치는 10초 주기 리컨실이 맡는다.
+- 실제 영향: 체결 확인이 최대 한 주기 늦어진다. 세션 전환(재시작·수동 중단 후 시작) 직후에만 해당하고 자금 오작동은 아니다.
+- 코드·테스트 근거: `buy_flow.py:245-255`. 리컨실 주기는 `core/config.py:270` 10초이다.
+- 반증 검토 및 보호 장치: `_resolve_timeout_pending`·수동검토 경로가 살아 있고, 상태가 터미널이면 세션 불일치 처리가 동작한다.
+- 호출 관계 및 영향 범위: 매수 확인 체인 한정. 매도 측 동일 패턴 여부는 미확인이라 단정하지 않는다.
+- 권장 수정 방향: 비터미널 세션 불일치에도 리컨실 즉시 1회 호출(`_reconcile_pending_orders(force=False)`)을 걸어 지연을 없앤다.
+- 회귀 테스트: 구 세션 pending + 상태 `wait` 조건 → 즉시 리컨실 호출 1회 기대이다.
 
-### [ISSUE-004] 복구 저장 OFF·비정상 종료 시 pending 상태가 소실됨
+### [ISSUE-005] (2026-12-30 정정: 오탐 — 코드 변경 없음)
 
-- 위치: [lifecycle_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/lifecycle_ops.py:126)
-  `_persist_reconciliation_state` / [runtime_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/app/runtime_ops.py:144)
-  `closeEvent` / [session_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/session_ops.py:86)
-- 심각도 및 우선순위: Medium / 높음
-- 신뢰도: Confirmed( OFF 시 미저장 ) / Likely( 크래시 순간 손실, 별도 재현 없음 )
-- 문제 및 발생 조건:
-  `persist_reconciliation_state`가 OFF면 dirty와 무관하게 저장을 건너뛴다.
-  기본값은 ON([config.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/core/config.py:168) `True`)이나
-  UI에서 끌 수 있고, 끄면 시작 시 경고만 남는다.
-  정상 종료는 강제 저장하지만, 프로세스 kill·정전은 마지막 5초 주기 이후 변경분을 잃는다.
-- 실제 영향:
-  재시작 후 메모리 pending이 비어 있어 자동 reconcile 대상에서 빠진다.
-  `auto_recover_open_orders`(기본 ON)가 거래소 미체결을 다시 잡아주지만,
-  이마저 OFF면 잔존 주문이 화면에 보이지 않는다.
-- 코드·테스트 근거:
-  128~129행의 조기 반환, `closeEvent` 144~145행의 강제 저장,
-  `session_ops` 86~95행의 OFF 경고가 근거다.
-  복구 테스트는 ON 상태의 저장·로드만 다룬다.
-- 반증 검토 및 보호 장치:
-  기본값 ON + OFF 경고 + 거래소 미체결 재감지로 3중 완화는 돼 있다.
-  히스토리·설정은 별도 경로라 같이 날아가지 않는다.
-- 호출 관계 및 영향 범위: pending·수동검토·orphan·예약금·세션 ID 전체.
-- 권장 수정 방향:
-  OFF 상태에서도 최소 `pending_orders`(uuid·ticker·side)만은 항상 저장하거나,
-  시작 시 OFF라면 reconcile 대신 미체결 전수 재조회를 강제한다.
-- 회귀 테스트:
-  OFF 상태에서 주문 후 재시작해도 거래소 `wait` 주문이 수동검토 큐에 다시 나타나야 한다.
+- 위치: `upbit_autotrader/controllers/trading_parts/signal_ops.py:99-137` / 함수 `_evaluate_stale_sell_only`, 호출 `app/runtime_ops.py:113-120`
+- 심각도 및 우선순위: 해당 없음(오탐으로 철회)
+- 신뢰도: 철회 — 함수명·주석("손절 전용")만 보고 단정했으나, 실제 호출 대상인 `_check_sell_condition`은 손절·보유시간 청산·전략 청산·분할익절·트레일링스탑을 모두 평가하는 전체 매도 조건 함수이다. stale 구간 1회 REST 평가에도 익절·트레일링이 포함되므로 "익절 방치" 문제는 존재하지 않는다.
+- 정정 근거: `_evaluate_stale_sell_only` 본문이 종목마다 `_check_sell_condition(self, ticker, price, info)`을 그대로 호출하며, 해당 함수는 분할익절(`PARTIAL_TAKE_PROFIT`)·트레일링스탑·전략 청산을 포함한다.
+- 교훈: 함수명·주석이 아닌 실제 호출 함수의 분기를 끝까지 확인할 것. 본 보고의 1·7·9절에서 이 항목을 1순위에서 제외한다.
 
-### [ISSUE-005] 가격 피드 stale 시 진입뿐 아니라 청산 판단도 멈춤
+### [ISSUE-006] 페이퍼 체결이 즉시·전량이라 실전 pending·부분체결과 다르다
 
-- 위치: [runtime_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/app/runtime_ops.py:84)
-  `on_timer_tick` / [signal_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/signal_ops.py:95)
-  `on_price_update`
-- 심각도 및 우선순위: High / 최우선
+- 위치: `upbit_autotrader/services/paper_order_service.py:46-94` / 함수 `place_buy_market`, `place_sell_market`
+- 심각도 및 우선순위: Medium / 구조 개선
 - 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  stale 감지(`DEFAULT_PRICE_FEED_STALE_SEC` 15초)는 경고 + `_restart_price_thread` 1회로 끝난다.
-  재시작 플래그는 가격 업데이트가 와야 해제된다.
-  그런데 매도 조건·트레일링·손절은 `on_price_update` 안에서만 평가되므로,
-  피드가 멈춘 동안 청산 로직은 아예 실행되지 않는다.
-- 실제 영향:
-  진입은 결과적으로 멈추지만(새 가격이 없어 신호가 안 돈다),
-  보유 포지션의 손절·트레일링도 동시에 동결된다. 폭락·점검 구간에서 보호가 없다.
-  REST 폴백이 `price_thread` 안에 있어 스레드 자체가 죽으면 폴백도 함께 죽는다.
-- 코드·테스트 근거:
-  `runtime_ops` 88~101행(1회 재시작), `signal_ops` 123~127행(매도 분기는 가격 콜백 내부),
-  `price_thread` 127~156행(스레드 내 폴백)을 직접 확인했다.
-  가격 스레드 테스트는 동시성·재시작 호출 위주라 stale-청산 동결은 다루지 않는다.
-- 반증 검토 및 보호 장치:
-  새 가격 없이 섣불리 청산하지 않는 것은 오작동 방지 측면이 있다.
-  일일손실·리스크 한도는 다음 가격 때 평가된다. 그러나 "멈추면 안전"이 아니라
-  "멈추면 무방비"라는 점이 핵심이다.
-- 호출 관계 및 영향 범위: 가격 스레드 → `on_price_update` → 전 매수·매도 조건.
-- 권장 수정 방향:
-  stale 지속 시 (1) 신규 진입 차단 유지, (2) 보유 종목은 REST 1회성 재조회로 손절 조건만 평가,
-  (3) N회 실패 시 전량청산 옵션(기본 OFF)을 두는 3단계를 권한다.
-- 회귀 테스트:
-  가격 콜백을 20초 끊고 보유 종목이 손절가 아래에 있으면,
-  REST 재조회 경로로 매도 주문이 나가거나 명시적 경고 상태가 돼야 한다.
+- 문제 및 발생 조건: 페이퍼는 슬리피지 적용가로 즉시 `state=done` 전량 체결한다. 실전은 지정가·최유리에서 부분체결·대기·취소 잔여가 발생하고 pending·리컨실·수동검토를 탄다.
+- 실제 영향: 페이퍼에서 검증한 전략·리스크·TWAP 거동이 실전에서 달라진다. 자금 손실이 아니라 테스트 충실도 문제이다.
+- 코드·테스트 근거: 페이퍼 `state=done` 고정, `executed_volume` 전량. 실전 `check_buy_execution`의 `terminal_with_fill`·취소 잔여 분기(`buy_flow.py:234`, `257`, `383`)와 대조된다.
+- 반증 검토 및 보호 장치: 페이퍼는 잔고·수수료·슬리피지를 반영하므로 1차 검증 용도로는 유효하다.
+- 호출 관계 및 영향 범위: `_place_buy_order`·`_place_sell_order`의 페이퍼 분기 전체.
+- 권장 수정 방향: 페이퍼에 부분체결·지연 체결 옵션을 넣기보다, 먼저 페이퍼 한계를 README·리포트에 명시하고 부분체결 시뮬레이션을 선택 옵션으로 추가한다.
+- 회귀 테스트: 부분체결 옵션 ON 페이퍼 매수 → `done`이 아닌 분할 체결 기록과 잔여 처리 기대이다.
 
-### [ISSUE-006] 레짐 fail-closed가 핵심 요소 일부만 검사함
+### [ISSUE-007] 예약금-잔고 검사에 좁은 TOCTOU 창이 남아 있다
 
-- 위치: [market_regime_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/market_regime_ops.py:112)
-  `_apply_market_regime_filter`
-- 심각도 및 우선순위: Medium / 보통
+- 위치: `upbit_autotrader/controllers/trading_parts/account_ops.py:128-184` / 함수 `_refresh_cached_balance`, `_reserve_krw_for_buy`
+- 심각도 및 우선순위: Low / 구조 개선
+- 신뢰도: Likely
+- 문제 및 발생 조건: 주문 직전 잔고를 최대 5초 TTL로 재조회한 뒤 예약금을 잡는다. 조회와 예약 사이에 다른 예약이 끼면 초과 예약이 가능하다.
+- 실제 영향: 초과 발주로 이어져도 거래소가 최종 거절하므로 자금 손실은 아니다. 과다예약 방지는 종목당 단일 슬롯(`existing > 0` 거부)으로 1차 막혀 있다.
+- 코드·테스트 근거: `account_ops.py:139-142`(TTL), `170-182`(검사 후 예약). 완화 근거로 대부분의 주문·타이머 콜백이 Qt 시그널 경유 GUI 스레드에서 직렬 실행된다(`price_thread`는 시그널만 emit, `price_thread.py:42-64`).
+- 반증 검토 및 보호 장치: 종목당 1예약 제한, 잔액-예약 차감(`_get_available_krw`), 거래소 최종 거절이 겹겹이 있다. 실제 동시 실행을 재현하지는 못했다.
+- 호출 관계 및 영향 범위: `execute_buy`·TWAP 슬라이스·티켓 매수가 공유한다.
+- 권장 수정 방향: 예약을 비교-설정(CAS) 형태로 묶거나, 예약 실패 시 잔고 캐시를 무효화하고 1회 재시도한다.
+- 회귀 테스트: 동일 종목 동시 예약 2건 → 1건만 성공 기대(이미 테스트가 있을 수 있어 추가 전 기존 커버 확인 필요)이다.
+
+### [ISSUE-008] 알림 전송 실패가 조용히 사라지고 관측 수단이 없다
+
+- 위치: `upbit_autotrader/notifications/notifiers.py:65-109`(Discord), `156-181`(Telegram)
+- 심각도 및 우선순위: Low / 구조 개선
 - 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  툴팁·문서는 "핵심 시장 레짐 데이터가 stale/error이면 차단"이라 설명하지만,
-  실제 교집합 검사는 `{"local_breadth", "btc_trend_vol"}` 두 요소뿐이다.
-  공포탐욕·ETF·글로벌 요소가 stale이어도 점수(neutral 폴백)만으로 통과할 수 있다.
-- 실제 영향:
-  외부 데이터 일부 실패 시 필터가 켜져 있어도 진입이 계속된다.
-  기본값이 필터 OFF·fail-closed OFF라 기본 설치 영향은 없다.
-- 코드·테스트 근거: 117~121행을 직접 확인.
-  레짐 테스트는 점수·스냅샷 위주라 stale 조합 커버가 없다.
-- 반증 검토 및 보호 장치:
-  neutral 폴백(50점) + 임계값(55점) 조합이라 폴백 상태에서는 대부분 차단된다.
-  즉 두 요소 외 실패가 단독으로 구멍이 되는 경우는 임계값을 낮췄을 때다.
-- 호출 관계 및 영향 범위: 자동매수 진입 게이트 전용. 매도에는 영향 없다.
-- 권장 수정 방향:
-  fail-closed 대상을 설정(콤마 목록)으로 노출하거나,
-  최소한 "사용 중인 provider 중 하나라도 stale이면 차단"으로 바꾼다.
-- 회귀 테스트:
-  fear-greed만 stale인 출력에서 fail-closed ON이면 매수 조건이 차단돼야 한다.
+- 문제 및 발생 조건: Discord `send`는 큐 적재 성공만 반환하고 실제 도달을 보장하지 않는다고 주석에 명시되어 있다. Telegram `send`는 큐가 무제한이라 워커가 멈추면 쌓이기만 한다. 실패는 `logging.warning` 한 줄뿐이라 운영자가 체결 알림 누락을 모른다.
+- 실제 영향: 매매 자체가 아니라 운영 가시성 문제이다. 점검이나 장애 알림을 놓칠 수 있다.
+- 코드·테스트 근거: `notifiers.py:89`(적재만 보장), `149`(무제한 큐), Telegram 타임아웃 5초(`169`)·Discord 10초(`80`)는 걸려 있어 스레드 고착은 아니다.
+- 반증 검토 및 보호 장치: 워커 스레드가 데몬·타임아웃付き라 앱을 멈추지는 않는다. 핵심 주문 흐름은 알림 실패와 무관하게 진행된다.
+- 호출 관계 및 영향 범위: 체결·에러 알림 전체. `notify_buy` 호출부(`buy_flow.py:359-364`)는 예외를 삼킨다.
+- 권장 수정 방향: 실패 카운터·주기 로그·UI 상태 표시 중 하나를 붙이고, Telegram 큐에 상한을 둔다.
+- 회귀 테스트: 웹훅 URL 불능 + 전송 3회 → 실패 카운터 3 또는 UI 경고 1회 기대이다.
 
-### [ISSUE-007] TWAP 슬라이스의 per-slice 검증·영속화 공백
+## 5. Potential Functional Gaps — 확인된 공백, 가능성 높은 공백, 검증 필요 가설
 
-- 위치: [twap.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/execution/twap.py:16)
-  `_start_twap_buy`·`_run_next_twap_buy_slice`
-- 심각도 및 우선순위: Medium / 보통
-- 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  전체 금액 검증·호가 가드는 TWAP 시작 전에 1회만 돈다.
-  각 슬라이스는 5000원 미만이면 로그 없이 다음으로 넘어가고(45~48행),
-  `_place_buy_order`를 직접 호출해 per-slice chance 검증·가드를 타지 않는다.
-  슬라이스 계획(`_twap_buy_plans`)은 메모리에만 있어 재시작하면 잔여 슬라이스가 사라진다.
-- 실제 영향:
-  슬라이스 사이에 마켓이 바뀌어도 남은 분할이 계속 나가고,
-  5000원 미만 조각이 얼마나 버려졌는지(`twap_skipped_slices`는 항상 0) 알 수 없다.
-  재시작 시 분할 매수가 중간에 끊긴다.
-- 코드·테스트 근거: 38~66행을 직접 확인.
-  `buy_flow` 157~170행의 fallback 메타는 시작 실패만 기록한다.
-  실행모델 테스트는 분할 계획 수치 위주다.
-- 반증 검토 및 보호 장치:
-  슬라이스마다 예약금·pending 검사는 한다(35·51행).
-  실패 시 계획을 파기하고 로그를 남긴다(64~66행).
-- 호출 관계 및 영향 범위: TWAP 모드 매수 전용. 매도는 단일 시장가로 고정돼 있다.
-- 권장 수정 방향:
-  슬라이스 실행 직전에 chance 검증 1회 + 버려진 조각 수·금액을 pending 메타에 누적하고,
-  잔여 슬라이스를 reconciliation 상태에 포함한다.
-- 회귀 테스트:
-  3슬라이스 중 1개가 5000원 미만이면 스킵 카운트가 1로 기록되고,
-  재시작 후에도 잔여 슬라이스가 복원되거나 명시적 중단 로그가 남아야 한다.
+확인된 공백이다. 매도 TWAP가 미구현이다. `sell_flow.py:52-53`에서 실행 계획이 `twap_market`이면 "현재 단일 시장가로 실행" 로그만 남기고 단일 시장가로 나간다. 매수 TWAP(`twap.py`)와 비대칭이며 UI·설정에 TWAP가 매수·매도 공통처럼 보인다면 기대와 다르다.
 
-### [ISSUE-008] 예약금 덮어쓰기·캐시 잔고 기반 과다예약 가능
+가능성 높은 공백이다. 지정가 티켓 주문이 차단된다(`order_ticket_ops.py:373-380`). README도 "지정가 티켓 미지원"을 명시하므로 문서와 코드는 일치하고, 주문 검증(`order/test`)만 가능한 구조다. 공백이라기보다 완결성 선택에 가깝다.
 
-- 위치: [account_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/account_ops.py:127)
-  `_reserve_krw_for_buy` / 87행 `_get_available_krw`
-- 심각도 및 우선순위: Medium / 보통
-- 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  예약금은 종목 키 덮어쓰기라 같은 종목 2건 예약 시 첫 건이 사라진다.
-  가용금은 마지막 조회 `balance` 캐시에서 예약금을 뺀 값이라,
-  잔고 폴링 사이에 자동·수동·배치가 겹치면 합계가 실제 잔고를 넘을 수 있다.
-  배치는 반복마다 잔고를 다시 읽어(221행) 괜찮지만 자동·티켓은 캐시를 쓴다.
-- 실제 영향:
-  과다예약돼도 거래소가 최종 거부하므로 자금 초과 집행은 아니다.
-  다만 주문 실패·예약금-pending 불일치·`_sync_reserved_with_pending` 정리 타이밍에 따라
-  일시적으로 가용금이 왜곡된다.
-- 코드·테스트 근거: 132~138행(덮어쓰기), 87~89행(캐시 기반)을 직접 확인.
-  예약금 테스트는 단일 종목 성공·실패 위주다.
-- 반증 검토 및 보호 장치:
-  실패 시 즉시 해제(`buy_flow` 202~208행), 주기 동기화(149~161행),
-  거래소 최종 검증이 있다. 단일 pending 슬롯(ISSUE-002) 덕에 같은 종목 중복은 실제로 어렵다.
-- 호출 관계 및 영향 범위: 자동·TWAP·배치·티켓 매수 전체.
-- 권장 수정 방향:
-  예약을 가산식으로 바꾸고, 주문 직전 `get_balance` 1회성 재조회(짧은 TTL 캐시)를 둔다.
-- 회귀 테스트:
-  같은 종목에 2회 연속 예약 시도가 있으면 두 번째가 거부되고 예약금이 첫 건 그대로여야 한다.
+검증 필요 가설이며 결함으로 단정하지 않는다. 첫째, 레짐 스레드 장기 장애 시 중립값 고정이 조용히 이어질 가능성이다. 스레드 내 예외는 로그만 남기고(`market_regime_thread.py:50-51`) 다음 주기에 재시도하므로, 외부 API 장기 장애가 조용한 중립 운용으로 이어지는지는 이번 감사에서 실행으로 확인하지 못했다. 둘째, 배치 일괄매도·긴급청산 전체 경로의 예외 시 pending 정합성이다. 해당 모듈 본문을 끝까지 읽지 않아 가설로만 둔다.
 
-### [ISSUE-009] 주문 재시도의 멱등성 한계
+## 6. Documentation Mismatches
 
-- 위치: [retry.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/order_api/retry.py:44)
-  `api_call_with_retry` / [batch_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/batch_parts/batch_ops.py:257)
-- 심각도 및 우선순위: Medium / 보통
-- 신뢰도: Likely(교환기 중복집행 여부는 실거래 재현 불가)
-- 문제 및 발생 조건:
-  재시도 래퍼는 예외면 최대 3회 지수 백오프로 재호출한다.
-  배치 주문은 `identifier`를 전달하고 서버가 `cancel_and_new`·`identifier`를 지원하지만,
-  첫 요청이 실제로 체결됐는데 응답만 유실된 경우 중복될余地가 있다.
-  배치 폴백(`order_service.place_buy_market` 직접 호출)은 재시도·식별자 없이 1회 호출이다.
-- 실제 영향:
-  응답 유실 + 재시도 조합에서 동일 종목 중복 주문 가능.
-  타임아웃 해소 경로가 취소 후 재조회를 해서 완화는 된다.
-- 코드·테스트 근거:
-  59~89행 재시도 루프, 175~195행 식별자 전달(지원 시のみ)을 직접 확인.
-  재시도 테스트는 mock 함수 기준이라 교환기 동작은 검증하지 않는다.
-- 반증 검토 및 보호 장치:
-  단일 pending 슬롯이 중복 접수를 1차로 막고,
-  `identifier`가 서버 측 중복 방지를 돕는다(지원 시).
-  타임아웃 경로는 취소 우선이라 안전하다.
-- 호출 관계 및 영향 범위: 배치·취소·재주문·일괄취소 포함 전 주문 쓰기 경로.
-- 권장 수정 방향:
-  주문 생성 재시도는 `identifier` 필수 + 응답 유실 시 재발행이 아니라 `get_order` 확인 우선으로 바꾼다.
-  배치 폴백도 래퍼로 통일한다.
-- 회귀 테스트:
-  첫 호출이 타임아웃·두 번째 조회가 `done`인 mock에서 중복 발주가 0건이어야 한다.
+실제 불일치 1건이었으나 2026-12-30 조치에서 수정했다. README가 `PySide6 == 6.12.0`이라 적혀 있었는데 `requirements.txt`는 `PySide6==6.12.1` 핀이었다. README를 6.12.1로 고쳤다.
 
-### [ISSUE-010] 지표 WS 종료 누락·가격 스레드 재시작 경합
+일치하는 것으로 확인한 항목이다. DPAPI Windows 전용이라는 README 76행 설명은 `services/security.py`의 비Windows `DPAPIError` 처리, `settings_store.py`의 키 유실 방지 저장과 일치한다. 주문티켓 지정가 미지원은 README 63행과 `order_ticket_ops.py:373-380`이 일치한다. 트레이 최소화 종료 동작은 README 65행과 `runtime_ops.py:134-142`의 `closeEvent`가 일치한다.
 
-- 위치: [price_thread.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/runtime/price_thread.py:173)
-  `stop` / [runtime_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/app/runtime_ops.py:30)
-  `_restart_price_thread`
-- 심각도 및 우선순위: Medium / 보통
-- 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  `stop()`은 `_ws_client`만 닫고 `_ws_info_client`(지표 전용 2번째 연결)는 닫지 않는다.
-  종료는 `run()` 말미 정리(158~169행)에 맡겨져 있어, 재시작 대기(`wait(2000)`) 안에
-  스레드가 안 끝나면 지표 소켓이 떠 있는 채로 새 스레드가 생길 수 있다.
-  재시작 함수는 스레드가 아직 살아 있으면 새 스레드 없이 기존 스레드에
-  `set_coins`+`start()`를 호출하는데, 실행 중 `QThread.start()`는 경고만 남기고 끝난다.
-- 실제 영향:
-  좀비 지표 연결이 남아 업비트 계정당 연결 수(5개) 제한을 갉아먹고,
-  재시작이 실패한 것처럼 보여도 로그상 정상으로 보인다.
-- 코드·테스트 근거: `stop` 173~180행과 `run` 정리 구간을 대조해 직접 확인.
-  재시작 분기는 31~41행. 스레드 테스트는 mock 스레드라 실제 소켓 누수를 검증하지 않는다.
-- 반증 검토 및 보호 장치:
-  스레드가 정상 종료되면 `run()` 말미에서 둘 다 정리된다.
-  지표 구독 기본값이 빈 목록이라 기본 설치에서는 2번째 연결이 생기지 않는다.
-- 호출 관계 및 영향 범위: 가격 스레드 생명주기 전체 + 지표 구독 사용자에게만 해당.
-- 권장 수정 방향:
-  `stop()`에서 두 클라이언트를 모두 닫고, 재시작은 `wait()` 후 살아 있으면
-  `terminate()` 대신 경고 + 다음 틱에 재시도로 미룬다.
-- 회귀 테스트:
-  지표 구독이 있는 상태에서 재시작을 호출하면 기존 두 소켓이 모두 닫히고 스레드가 종료돼야 한다.
+## 7. Recommended Fix Plan — 즉시 수정 / 안정성 개선 / 구조 개선, 의존 순서와 예상 난이도
 
-### [ISSUE-011] 시작 시 UI 스레드 동기 네트워크 호출
+즉시 수정(동작 변경 작고 효과 큼)이다. [ISSUE-001] 매도 `min_total` 대칭화(소, 1개 함수), [ISSUE-002] 예외 경로 orphan 처리(소, 매수·매도·분할매도·TWAP 슬라이스 경로 함께), [ISSUE-003] OFF 종료 시 전체 스냅샷 저장·복원(소) 순이다. 서로 의존이 없어 병렬 가능하다.
 
-- 위치: [session_ops.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/session_ops.py:114)
-  `start_trading` 초기화 루프
-- 심각도 및 우선순위: Medium / 보통
-- 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  감시 종목마다 목표가·MA·현재가를 UI 스레드에서 순차 조회한다.
-  종목이 늘거나 거래소 응답이 느려지면 창이 멈춘다.
-  이는 `followups.md` N1이 이미 기록한 알려진 과제와 일치한다.
-- 실제 영향: 시작 지연·UI 프리즈. 주문 정확성 자체는 깨지지 않는다.
-- 코드·테스트 근거: 114~126행 루프 + `pyupbit.get_current_price` 동기 호출을 직접 확인.
-  `specs/001-ui-ux-overhaul/followups.md` N1이 동일 문제를 문서화했다.
-- 반증 검토 및 보호 장치: 시작 시 1회성이라 운용 중 틱 처리는 Signal 기반이다.
-- 호출 관계 및 영향 범위: 시작 플로우 전용. 시세·로그인·백테스트 버튼도 유사 패턴이다.
-- 권장 수정 방향: N1대로 작업 스레드 분리 + 진행률 표시. 클라이언트 스레드 안전성 검토가 선행돼야 한다.
-- 회귀 테스트:
-  20종목 시작 시 UI 이벤트 루프가 100ms 이상 막히지 않아야 한다(타이머 콜백 지연 측정).
+안정성 개선(다음 릴리스)이다. [ISSUE-004] 세션 불일치 즉시 리컨실(소), [ISSUE-007] 예약금 재조회 1회(소), [ISSUE-008] 알림 관측성(소) 순이다. 모두 기존 테스트가 깨질 가능성이 낮다.
 
-### [ISSUE-012] CWD 상대경로 상태·고정 리포트명·CSV 비원자 저장
+구조 개선(시간을 두고)이다. [ISSUE-006] 페이퍼 부분체결 옵션(중), 매도 TWAP(중, 실행 모델 합의 선행) 순이다. ([ISSUE-005]는 오탐으로 제외.)
 
-- 위치: [config.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/core/config.py:210)
-  파일 상수 / [history_controller.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/history_controller.py:307)
-  `export_history`
-- 심각도 및 우선순위: Low / 낮음
-- 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  설정·히스토리·복구·리포트가 전부 실행 CWD 상대경로라,
-  바로가기·작업 디렉터리가 다른 실행은 상태를 따로 갖는다.
-  `backtest_report.html`·`analytics_report.html`은 고정명이라 이전 결과가 조용히 덮인다.
-  CSV 내보내기는 `open(filename, "w")` 직접 쓰기라 중단 시 잘린 파일이 남는다.
-  "오늘 기록 삭제"는 확인창 후 즉시 영속 삭제되고 백업이 없다.
-- 실제 영향: 상태 분산·리포트 덮어쓰기·내보내기 실패 정도. 주문·자금에는 영향 없다.
-- 코드·테스트 근거: 210~216행 상대경로, 325행 직접 쓰기, 287~305행 삭제 후 `save_trade_history`를 직접 확인.
-  삭제 확인창은 차단형이라 UI 규칙과는 일치한다.
-- 반증 검토 및 보호 장치:
-  핵심 JSON은 원자 저장이라 반쯤 쓴 파일 문제는 없다.
-  삭제는 명시적 확인을 거친다.
-- 호출 관계 및 영향 범위: 내보내기·리포트·삭제 전용.
-- 권장 수정 방향:
-  상태 파일은 실행 파일 기준 고정 디렉토리로, 리포트는 타임스탬프명으로,
-  CSV는 `write_json_atomic`처럼 tmp+replace로 바꾼다.
-- 회귀 테스트:
-  내보내기 중 강제 실패를 주입해도 기존 CSV가 그대로 남아야 한다.
+## 8. Test Recommendations — 단위·통합·E2E·동시성·플랫폼별 테스트 중 필요한 항목
 
-### [ISSUE-013] Discord 웹훅 URL 평문 저장
+단위 테스트가 필요한 항목이다. 매도 `min_total` 대칭(ask chance·0원 추정·정상 3케이스), 예외 경로 orphan(identifier 조회 후 유지·수동검토 등록), 세션 불일치 즉시 리컨실 호출, OFF 종료 저장·복원 범위(pending만 vs 전체)이다. 기존 `test_order_stability.py`·`test_audit_phase3.py` 옆에 두면 된다.
 
-- 위치: [settings_store.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/services/settings_store.py:44)
-  `save_settings` / [config.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/core/config.py:166)
-- 심각도 및 우선순위: Low / 낮음
-- 신뢰도: Confirmed
-- 문제 및 발생 조건:
-  v2 스키마에서 DPAPI 암호화 대상은 API 키 2종뿐이고,
-  Discord 웹훅은 평문으로 `upbit_settings.json`에 남는다.
-- 실제 영향:
-  웹훅 유출 시 공격자가 해당 채널에 메시지를 보낼 수 있다. 자금 탈취로는 이어지지 않는다.
-- 코드·테스트 근거:
-  56~79행이 키만 분리·암호화하고 나머지는 그대로 저장한다.
-  로컬 설정 키 목록을 직접 덤프해 `discord_webhook` 평문 존재를 확인했다(값은 읽지 않음).
-- 반증 검토 및 보호 장치: API 키 자체는 암호화돼 있다. 웹훅은 알림 발신용이라 읽기 전용 비밀은 아니다.
-- 호출 관계 및 영향 범위: 설정 저장·로드·Discord 알림.
-- 권장 수정 방향: 웹훅도 DPAPI 대상으로 포함하거나, 저장 시 마스킹 표시 + 재입력 방식으로 바꾼다.
-- 회귀 테스트:
-  저장 후 JSON에 웹훅 원문이 없어야 하고, 로드 후 알림 전송이 정상 동작해야 한다.
+통합 테스트가 필요한 항목이다. stale 1회성 평가에서 손절·익절 분기, TWAP 잔여 계획 재시작 이어받기(`_resume_restored_twap_plans`), 시작 시 거래소 전수 복구와 pending 병합이다. 네트워크는 전부 mock으로 하고 상태 전이·큐 내용을 assert한다.
 
-## 5. Potential Functional Gaps — 기능 공백
+E2E·플랫폼 테스트는 실GUI 기동 없이 어렵다. 권장 범위는 paper 모드 종단(발주→체결 기록→리포트) 자동화와 비Windows 저장 경로(DPAPI 불가 시 키 유실 경고 노출) 확인이다. 5건 스킵 중인 테스트가 GUI 의존인지 이번 감사에서 사유를 확정하지 못했으므로, 스킵 사유 라벨링부터 정리할 것을 권장한다.
 
-확인된 공백(코드·문서로 확정):
+동시성 테스트는 과도한 멀티스레드 시나리오보다 Qt 시그널 직렬화 가정에 대한 테스트가 맞다. 예약 이중 획득 시도, 리컨실 타이머와 `singleShot` 확인 체인의 중복 실행, 가격 스레드 재시작 중 `set_coins` 호출(`price_thread.py:70-74`) 3건이면 충분하다.
 
-- 백테스트가 UI 입력과 무관하게 고정값(초기 자본 1000만, 일봉, 200개)으로 돈다
-  ([history_controller.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/history_controller.py:401) 부근).
-  고급 설정의 수수료·슬리피지·전략 선택과 결과가 어긋날 수 있다.
-- 지정가 티켓은 선택지에 있으나 주문이 영구 차단된다. `followups.md` N4도 동일 지적.
-  지원이든 제거든 결정이 필요하다.
-- TWAP는 매수만 있고 매도·부분익절은 단일 시장가로 고정된다는 로그만 남는다
-  ([sell_flow.py](/C:/twbeatles-repos/upbit-autotrader/upbit_autotrader/controllers/trading_parts/sell_flow.py:52) 부근).
-- 페이퍼 시드는 시작 시 1회만 주입된다. 세션 중 시드 변경은 다음 시작까지 반영되지 않는다.
-- 동일 앱 2중 실행을 막는 잠금이 없다. 두 인스턴스가 같은 JSON을 번갈아 쓰면
-  마지막 쓰기가 이기고, 같은 계정에 중복 주문이 나갈 수 있다.
+## 9. Final Assessment — 기능 정확성, 안정성, 데이터 무결성, 오류 복구, 호환성, 테스트 신뢰도를 근거와 함께 평가
 
-가능성 높은 공백(코드 정황이 강함, 별도 재현 필요):
+기능 정확성은 양호하다. 주문 검증·방향별 pending 슬롯(실행 확인 결과 BUY pending이 SELL을 막지 않음)·chance 게이트·티켓 확인 게이트가 실제로 이어져 있고, 370건 테스트가 뒷받침한다. [ISSUE-001]의 매수·매도 비대칭이 수정 전 정확성을 깎는 요인이었다.
 
-- 손상된 `upbit_settings.json`은 경고 후 기본값으로 동작한다.
-  손상 시 백업·격리 없이 넘어가므로, 페이퍼/라이브 모드가 의도와 달라질 수 있다.
-- 잔고·포지션 기준 시각이 서로 다르다(REST 폴링·WS 자산 이벤트 last-writer-wins).
-  리스크 스냅샷 TTL 5초와 결합하면 한계 상황에서 한도 판단이 흔들릴 수 있다.
+안정성은 보통 이상이다. 가격 스레드 WebSocket→REST 폴백, 스레드 종료 대기(`wait(2000)`), 시작 초기화 실패 시 동기 폴백, 10초 리컨실·90초 stale 타임아웃이 겹겹이 있다. [ISSUE-002]의 고아 가능성과 [ISSUE-004]의 확인 지연이 남는다.
 
-검증 필요 가설(별도 확인 전 결함으로 보지 않음):
+데이터 무결성은 양호하다. JSON 저장은 전부 원자 저장이고 히스토리 flush 실패 시 dirty 유지·재시도(`history_controller.py:178-197`)가 있다. 설정 로드는 컨트롤러 try/except(`settings_controller.py:63-122`)라 손상 파일에 앱이 죽지 않는다. [ISSUE-003]의 OFF 유실만 예외다.
 
-- `identifier` 서버 측 멱등 보장 범위(중복 주문 방지 실효성).
-- DPAPI 머신·사용자 스코프와 PC 교체 시 키 이식성.
-- 장시간 운용 시 `order_lifecycle.jsonl` 무한 증가에 대한 로테이션 필요성.
+오류 복구는 보통이다. 시작 시 거래소 전수 복구·pending 재조회·수동검토 이관이 있고 종료 시 강제 영속화가 있다. 복구 과정에서 dropped되는 메타데이터([ISSUE-003])와 세션 전환 지연([ISSUE-004])이 약점이다.
 
-## 6. Documentation Mismatches — 문서와 코드의 불일치
+호환성은 양호하다. DPAPI 비Windows 분기, `os.startfile`→`open`→`xdg-open` 폴백(`ui/file_opener.py:15-26`), 고정 바이너리만 쓰는 subprocess 사용이라 주입 우려가 없다. SQL·셸 조합·사용자 경로 연결이 없어 주입면이 좁다. 비밀정보는 메모리 평문 보관 외에 로그 유출 징후가 없다.
 
-- `AGENTS.md`가 저장소에 없다. 이번 감사 지시는 `AGENTS.md` 확인을 요구했으나 대상 파일 자체가 없어,
-  `CLAUDE.md`를 개발 기준으로 삼았다.
-- 테스트 수·환경 표기가 낡았다. `requirements.txt` 머리말은 "229 passed"라 적혀 있으나
-  이번 실행은 280 passed·5 skipped다. `README.md`의 검증 섹션과 `CLAUDE.md`의 테스트 목록도 서로 다르다.
-  (`README`는 파사드·고급탭·디자인규칙 위주, `CLAUDE`는 주문·레짐·소켓까지 열거)
-- `README.md` 시스템 요구사항은 "Python 3.10 이상"이나, `requirements.txt`는 Python 3.15 검증 기준으로 고정돼 있다.
-- `Config.TOOLTIPS["order_ticket"]`은 "시장가/지정가/최유리를 지원"이라 적혀 있으나
-  실제 지정가 주문은 차단된다. `followups.md` N4와 모순되는 잔재 문구다.
-- `README.md`는 레짐을 "0.5x ~ 1.15x 스케일링"으로 소개하지만, 이는 리스크 스케일링 옵션을 켠 경우에만 해당한다.
-  기본값 OFF라는 전제가 본문에 약하다.
-- `specs/001-ui-ux-overhaul/followups.md`가 "`.venv` 기반 Python 삭제"와 "ARM64만 빌드"를 기록했는데,
-  감사 환경의 `.venv`와 tested 인터프리터는 ARM64 Python 3.15로 동작했다.
-  환경 메모가 최신 상태를 반영하지 않는다.
+테스트 신뢰도는 보통이다. 통과율은 높지만 실전 편차([ISSUE-006])·GUI 스킵 5건·응답 유실 주입 부재가 신뢰 상한을 누른다.
 
-## 7. Recommended Fix Plan — 수정 계획
+가장 먼저 수정할 문제 3개는 [ISSUE-001](매도 하한 비대칭, 빈번·수정 소), [ISSUE-002](고아 주문, 자금 직결·수정 소), [ISSUE-003](OFF 종료 유실, 수정 소)이다.
 
-즉시(운용 안전 직결, 의존성 없음):
+## 10. Follow-up Actions (2026-12-30) — 본 감사 지적 조치 현황
 
-1. ISSUE-002 반대방향 슬롯 분리(또는 SELL 우선 허용) — 최우선. 예약금 귀속 분리 포함.
-2. ISSUE-005 stale 시 손절 전용 REST 평가 + 진입 차단 유지 — 최우선.
-3. ISSUE-001 티켓·퀵주문에 chance 검증 추가 — 상위 2건 다음.
+[ISSUE-001] 매도 `min_total`을 ask 측 값으로 읽고 기준가 0이면 차단한다(`execution/validation.py`). 회귀 테스트 3건(`tests/test_audit_followup_fixes.py`).
 
-안정성 개선(1~2주, 테스트 동반):
+[ISSUE-002] 발주 예외 시 identifier로 거래소를 먼저 조회한다. 있으면 pending을 유지해 리컨실에 맡기고, 없으면 수동검토큐에 등록한다(`order_api/placement.py` `_recover_uncertain_order`, 매수·매도·분할매도·TWAP 슬라이스 경로 적용). 구형 오버라이드와 호환되도록 identifier 전달은 지원하는 시그니처에만 한다. 회귀 테스트 3건.
 
-4. ISSUE-003 해제 플로우를 재조회-분기형으로 교체.
-5. ISSUE-004 OFF이어도 최소 pending 영속화 또는 시작 시 전수 재조회 강제.
-6. ISSUE-007 TWAP per-slice 검증·스킵 집계·잔여 계획 영속화.
-7. ISSUE-009 주문 생성 재시도를 확인-우선으로 변경, 배치 폴백을 래퍼로 통일.
-8. ISSUE-010 두 WS 클라이언트 종료 통일 + 재시작 경합 정리.
-9. ISSUE-011 시작 루프의 네트워크 부분을 작업 스레드로 분리(N1).
+[ISSUE-003] 복구 저장 OFF여도 종료 시점에는 전체 스냅샷을 저장하고, 다음 시작 때 pending·수동검토큐·TWAP 계획·예약금을 함께 복원한다(`lifecycle_ops.py`). 기존 OFF 관련 테스트 3건은 그대로 통과한다. 회귀 테스트 2건.
 
-구조 개선(중기):
+[ISSUE-004] 비터미널 세션 불일치 시 주기 리컨실을 기다리지 않고 즉시 1회 재조회한다(매수·매도·분할매도 확인 체인). 회귀 테스트 1건.
 
-10. 상태 파일 CWD 의존 제거 + 리포트 타임스탬프 + CSV 원자 저장(ISSUE-012).
-11. 웹훅 암호화 저장(ISSUE-013) + 설정 손상 시 백업·격리.
-12. 단일 인스턴스 잠금 + 백테스트 파라미터 UI 연동 + 지정가 지원/제거 결정.
+[ISSUE-005] 오탐으로 철회했다. 코드 변경 없음(본 절 상단 정정 참조).
 
-난이도 감: 1·3·6·8은 단일 모듈 수정으로 작다.
-2·4·7은 스레드·상태기계라 중간, 9·11은 동시성·구조라 크다.
+[ISSUE-006] 부분체결 시뮬레이션은 넣지 않고, 페이퍼 한계(즉시·전량 체결)를 README와 시작 시 경고 로그에 명시했다(`session_ops.py`, README 254행).
 
-## 8. Test Recommendations — 추가 테스트
+[ISSUE-007] 예약금 부족 판정 시 잔고 캐시를 무효화하고 1회만 재조회한다(`account_ops.py`). 회귀 테스트 1건.
 
-- 단위:
-  티켓 경로 chance 거부 케이스(마켓 중지·최소금액·미지원 타입),
-  `(ticker, side)` 슬롯 분리, 수동검토 해제 분기,
-  TWAP 스킵 집계, 예약금 가산, 웹훅 비평문 저장.
-- 통합:
-  재시작 복원(ON·OFF·크래시 주입), stale 피드에서 손절 평가,
-  레짐 stale 조합별 fail-closed, 주문 응답 유실 시 중복 발주 0건.
-- 동시성:
-  가격 콜백 중 주문·재시작 경합, WS 2연결 종료, 2중 실행 잠금.
-  현재 mock 스레드 테스트를 실제 `QThread` 생명주기 테스트로 보강한다.
-- E2E(페이퍼):
-  `followups.md` 실거래 전 체크리스트(티켓 매수·매도, 최유리 확인, 트레이·종료 동작)를
-  페이퍼 모드 스크립트로 고정한다. 실계정·실주문은 감사 범위 밖이라 요구하지 않는다.
-- 플랫폼:
-  Windows 실기 + (가능하면) macOS·Linux에서 설정 저장(DPAPI 대체 문구),
-  리포트 열기, CWD가 다른 실행을 확인한다.
-- 불안정 테스트 대책:
-  pytest-asyncio 스코프 경고 설정을 고정하고,
-  시간 의존 테스트(stale·디바운스·재시도 백오프)는 가짜 시계로 격리한다.
+[ISSUE-008] Discord/Telegram 전송 실패 카운터·마지막 오류 조회(`stats()`), Telegram 큐 상한 100을 넣었다(`notifications/notifiers.py`). 회귀 테스트 2건.
 
-## 9. Final Assessment — 최종 평가
+매도 TWAP(기능 공백 G-1 해소)를 새로 구현했다. 매수 TWAP와 대칭되는 `_start_twap_sell`·`_run_next_twap_sell_slice`·`_schedule_next_twap_sell_slice`(5000원 미만 조각 스킵 포함), 종료 확인 후 다음 조각 스케줄, 재시작 이어받기, 영속화(`twap_sell_plans` 키, 구 저장 파일과 호환)를 포함한다. 회귀 테스트 5건.
 
-기능 정확성은 양호하다. 자동매매 진입 게이트(전략·리스크·레짐·호가·chance·예약금)가 순서대로 이어지고,
-체결 반영·수수료·슬리피지·메타 기록이 `trade_history`까지 남는다.
-다만 수동 경로가 같은 게이트를 타지 않아(ISSUE-001) 정확성이 경로 의존적이다.
-
-안정성은 조건부 양호다. 정상 종료·재시작·타임아웃 해소는 잘 갖춰져 있으나,
-피드 중단과 pending 교착이라는 두 가지 "멈추면 손해" 구간이 있다(ISSUE-002·005).
-데이터 무결성은 핵심 JSON이 원자 저장이라 양호하고, 오류 복구는 취소-재조회-수동검토
-3단계라 양호하다. 호환성은 Windows 실사용 기준 양호, macOS·Linux는 키 저장 제한을 문서화済라 조건부다.
-테스트 신뢰도는 높다(280 passed·pyright 0건). 그러나 스레드·소켓 실물과 교환기 동작은
-mock 너머로 검증되지 않아, 그 경계에 있는 이슈들은 Likely로만 판단했다.
-
-가장 먼저 수정할 문제 3개:
-
-1. [ISSUE-002] 단일 pending 슬롯의 매도 차단 — 손절이 막히는 구조라 손실 직결.
-2. [ISSUE-005] stale 피드에서 청산 동결 — 방치 시 무방비 보유가 된다.
-3. [ISSUE-001] 티켓·퀵주문 검증 우회 — 매일 쓰는 수동 경로라 실패율이 체감된다.
-
-## 10. 수정 반영 현황 (2026-12-26, 2차)
-
-ISSUE-001~013 전건을 수정하고 `tests/test_audit_phase1_orders.py`(16개),
-`tests/test_audit_phase2.py`(17개), `tests/test_audit_phase3.py`(18개)를 추가했다.
-최종 검증: 전체 pytest 331 passed·5 skipped(종료코드 0, 2~3회 연속),
-pyright 0 errors·0 warnings. 커밋 없이 uncommitted 상태로 두었다.
-남은 항목: pre-commit 미설치로 해당 게이트 미실행,
-pytest-asyncio deprecation 경고 1건과 테스트용 JWT 키 경고 1건(실패 아님).
-이 문서의 수치 서술(280 passed 등)은 수정 전 기준이니 해석에 주의한다.
+문서는 README(PySide6 핀·페이퍼 한계·매도 TWAP·공식 API 최우선 반영), `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`(공식 API 규격 변경 최우선 원칙), 본 보고서(ISSUE-005 정정·본 절)를 고쳤다. 검증은 전체 테스트 370건 통과·5건 스킵, `pyright`·`ruff check` 통과 후 커밋·푸시했다.

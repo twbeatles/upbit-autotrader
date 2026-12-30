@@ -49,6 +49,8 @@ def _ensure_order_stability_state(self):
         self._stale_sell_only_evaluated = False
     if not hasattr(self, "_twap_buy_plans"):
         self._twap_buy_plans = {}
+    if not hasattr(self, "_twap_sell_plans"):
+        self._twap_sell_plans = {}
     if not hasattr(self, "_reconciliation_dirty"):
         self._reconciliation_dirty = False
     if not hasattr(self, "_manual_review_row_keys"):
@@ -151,6 +153,28 @@ def _sanitize_twap_buy_plans(plans):
     return sanitized
 
 
+def _sanitize_twap_sell_plans(plans):
+    # 매도 TWAP 잔여 계획을 reconciliation 저장용으로 JSON-safe 형태로 정제한다.
+    sanitized = {}
+    for ticker, plan in dict(plans or {}).items():
+        if not isinstance(plan, dict):
+            continue
+        try:
+            quantities = [float(v) for v in list(plan.get("quantities", []) or []) if float(v) > 0]
+        except (TypeError, ValueError):
+            continue
+        sanitized[str(ticker)] = {
+            "quantities": quantities,
+            "next_idx": max(0, int(plan.get("next_idx", 0) or 0)),
+            "interval_sec": max(0, int(plan.get("interval_sec", 8) or 0)),
+            "session_id": int(plan.get("session_id", 0) or 0),
+            "curr_price": float(plan.get("curr_price", 0.0) or 0.0),
+            "skipped_slices": max(0, int(plan.get("skipped_slices", 0) or 0)),
+            "skipped_notional_krw": max(0.0, float(plan.get("skipped_notional_krw", 0.0) or 0.0)),
+        }
+    return sanitized
+
+
 def _build_reconciliation_state(self):
     _ensure_order_stability_state(self)
     pending = self.order_service.list_pending() if hasattr(self.order_service, "list_pending") else {}
@@ -160,6 +184,7 @@ def _build_reconciliation_state(self):
         "orphan_events": list(getattr(self, "_orphan_events", []) or []),
         "reserved_krw_by_ticker": dict(getattr(self, "_reserved_krw_by_ticker", {}) or {}),
         "twap_buy_plans": _sanitize_twap_buy_plans(getattr(self, "_twap_buy_plans", {}) or {}),
+        "twap_sell_plans": _sanitize_twap_sell_plans(getattr(self, "_twap_sell_plans", {}) or {}),
         "active_session_id": int(getattr(self, "_active_session_id", 0) or 0),
     }
 
@@ -181,20 +206,13 @@ def _persist_reconciliation_state(self, force=False):
     if store is None or not hasattr(store, "save"):
         return False
     if not bool(getattr(self, "persist_reconciliation_state", False)):
-        # ISSUE-004: OFF이어도 종료 시점(force)에는 최소 pending만 영속화한다.
-        # 주기 저장(force=False)은 건너뛰어 OFF 의미를 유지한다.
+        # ISSUE-003: OFF이어도 종료 시점(force)에는 전체 스냅샷을 남긴다.
+        # 주기 저장(force=False)은 건너뛰어 OFF 의미를 유지하되, 종료 스냅샷에는
+        # 수동검토큐·TWAP 계획까지 포함해 다음 시작 복원에서 살린다.
         if not force:
             return False
-        pending = self.order_service.list_pending() if hasattr(self.order_service, "list_pending") else {}
-        minimal = {
-            "pending_orders": dict(pending or {}),
-            "manual_review_queue": {},
-            "orphan_events": [],
-            "reserved_krw_by_ticker": {},
-            "twap_buy_plans": {},
-            "active_session_id": int(getattr(self, "_active_session_id", 0) or 0),
-        }
-        return bool(store.save(minimal))
+        state = _build_reconciliation_state(self)
+        return bool(store.save(state))
     if not force and not bool(getattr(self, "_reconciliation_dirty", False)):
         return False
     state = _build_reconciliation_state(self)
@@ -208,14 +226,19 @@ def _load_reconciliation_state(self):
     _ensure_order_stability_state(self)
     store = getattr(self, "reconciliation_store", None)
     if not bool(getattr(self, "persist_reconciliation_state", False)):
-        # ISSUE-004: OFF이어도 종료 시 저장된 최소 pending은 복원한다.
-        # 수동검토 큐·예약금·TWAP 계획은 OFF 취지에 맞게 복원하지 않는다.
+        # ISSUE-003: 종료 스냅샷이 전체 상태이므로 OFF에서도 pending 외에
+        # 수동검토큐·TWAP 계획·예약금을 함께 복원한다. 강제 종료로 날아간
+        # 주문 맥락을 살리는 것이 OFF 취지(주기 저장 생략)보다 우선한다.
         if store is None or not hasattr(store, "load"):
             return
         try:
-            pending_orders = dict((store.load() or {}).get("pending_orders", {}) or {})
+            payload = store.load() or {}
         except Exception:
             return
+        try:
+            pending_orders = dict(payload.get("pending_orders", {}) or {})
+        except Exception:
+            pending_orders = {}
         if pending_orders and hasattr(self, "order_service"):
             restore = getattr(self.order_service, "restore_pending_orders", None)
             if callable(restore):
@@ -223,7 +246,29 @@ def _load_reconciliation_state(self):
             else:
                 self.order_service.pending_orders = dict(pending_orders)
             self.pending_orders = self.order_service.pending_orders
+        self._manual_review_queue = dict(payload.get("manual_review_queue", {}) or {})
+        restored_plans = _sanitize_twap_buy_plans(payload.get("twap_buy_plans", {}) or {})
+        if restored_plans and hasattr(self, "log"):
+            try:
+                self.log(f"TWAP 잔여 계획 {len(restored_plans)}건을 복원했습니다.")
+            except Exception:
+                pass
+        self._twap_buy_plans = restored_plans
+        self._twap_sell_plans = _sanitize_twap_sell_plans(payload.get("twap_sell_plans", {}) or {})
+        self._orphan_events = list(payload.get("orphan_events", []) or [])
+        try:
+            self._reserved_krw_by_ticker = {
+                str(k): float(v or 0.0)
+                for k, v in dict(payload.get("reserved_krw_by_ticker", {}) or {}).items()
+            }
+        except Exception:
+            pass
         self._reconciliation_dirty = False
+        if hasattr(self, "refresh_manual_review_table"):
+            try:
+                self.refresh_manual_review_table()
+            except Exception:
+                pass
         return
     if store is None or not hasattr(store, "load"):
         return
@@ -246,6 +291,7 @@ def _load_reconciliation_state(self):
         except Exception:
             pass
     self._twap_buy_plans = restored_plans
+    self._twap_sell_plans = _sanitize_twap_sell_plans(payload.get("twap_sell_plans", {}) or {})
     self._orphan_events = list(payload.get("orphan_events", []) or [])
     self._reserved_krw_by_ticker = {
         str(k): float(v or 0.0)

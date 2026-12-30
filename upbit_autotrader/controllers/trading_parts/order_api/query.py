@@ -10,6 +10,20 @@ except ImportError:
 from .retry import _safe_log_order_error, api_call_with_retry
 
 
+def _filter_supported_kwargs(fn, kwargs):
+    """구형 duck-typed 클라이언트(pyupbit·테스트 더블) 호환용 kw 필터."""
+    try:
+        import inspect
+
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return dict(kwargs)
+    params = sig.parameters
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(kwargs)
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
 def _api_get_order(self, uuid):
     if not uuid:
         return None
@@ -112,20 +126,22 @@ def _api_get_orders_by_uuids(self, uuids=None, identifiers=None):
         return []
 
 
-def _api_get_open_orders(self, market=None, state="wait"):
-    """GET /v1/orders/open - 미체결 주문 목록 조회."""
+def _api_get_open_orders(self, market=None, state="wait", states=None):
+    """GET /v1/orders/open - 미체결 주문 목록 조회 (state/states[] 상호 배타)."""
     if not getattr(self, "upbit", None):
         return []
     fn = getattr(self.upbit, "get_open_orders", None)
     if not callable(fn):
         return []
     try:
+        kwargs = {"market": market, "state": state}
+        if states is not None:
+            kwargs["states"] = states
         return list(
             api_call_with_retry(
                 self,
                 fn,
-                market=market,
-                state=state,
+                **_filter_supported_kwargs(fn, kwargs),
                 operation_name="get_open_orders",
                 rate_group="exchange_default",
             )
@@ -137,20 +153,26 @@ def _api_get_open_orders(self, market=None, state="wait"):
         return []
 
 
-def _api_get_closed_orders(self, market=None, limit=100):
-    """GET /v1/orders/closed - 종료 주문 목록 조회."""
+def _api_get_closed_orders(self, market=None, limit=100, cursor=None, state=None, states=None):
+    """GET /v1/orders/closed - 종료 주문 목록 조회 (cursor 페이지네이션 지원)."""
     if not getattr(self, "upbit", None):
         return []
     fn = getattr(self.upbit, "get_closed_orders", None)
     if not callable(fn):
         return []
     try:
+        kwargs = {"market": market, "limit": limit}
+        if cursor is not None:
+            kwargs["cursor"] = cursor
+        if state is not None:
+            kwargs["state"] = state
+        if states is not None:
+            kwargs["states"] = states
         return list(
             api_call_with_retry(
                 self,
                 fn,
-                market=market,
-                limit=limit,
+                **_filter_supported_kwargs(fn, kwargs),
                 operation_name="get_closed_orders",
                 rate_group="exchange_default",
             )

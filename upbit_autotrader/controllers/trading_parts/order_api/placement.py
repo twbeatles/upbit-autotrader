@@ -90,6 +90,66 @@ def _create_order_confirm_first(self, attempt_fn, identifier, operation_name="")
     return result
 
 
+def _recover_uncertain_order(
+    self,
+    ticker,
+    *,
+    side,
+    identifier,
+    session_id=0,
+    source="",
+    reserved_krw=0.0,
+    reason="order_exception",
+):
+    """발주 예외 후 고아 주문 회수(ISSUE-002).
+
+    응답 유실로 예외가 올랐어도 거래소가 주문을 접수했을 수 있으므로,
+    pending을 바로 지우지 않고 identifier로 거래소를 먼저 조회한다.
+    주문이 있으면 pending을 유지해 리컨실에 맡기고 True를,
+    없으면 수동검토큐에 등록하고 False를 반환한다.
+    paper 모드에서는 거래소 고아가 생기지 않아 False를 반환한다.
+    """
+    if _host_is_paper_mode(self):
+        return False
+    found = _find_order_by_identifier(self, identifier) if identifier else None
+    if isinstance(found, dict) and found.get("uuid"):
+        try:
+            self.order_service.mark_pending(
+                ticker,
+                side,
+                str(found.get("uuid")),
+                session_id=int(session_id or 0),
+                source=str(source or ""),
+                reserved_krw=float(reserved_krw or 0.0),
+                identifier=str(identifier or ""),
+            )
+            transition = getattr(self, "_transition_pending", None)
+            if callable(transition):
+                transition(ticker, "wait", reason="uncertain_order_recovered", side=side)
+            dirty = getattr(self, "_mark_reconciliation_dirty", None)
+            if callable(dirty):
+                dirty()
+            log = getattr(self, "log", None)
+            if callable(log):
+                log(f"[{ticker}] 예외 후 거래소 주문 확인됨(identifier 매칭), 추적을 계속합니다.")
+        except Exception:
+            pass
+        return True
+    register = getattr(self, "_register_manual_review", None)
+    if callable(register):
+        try:
+            register(
+                ticker,
+                "",
+                reason=str(reason or "uncertain_order"),
+                order=None,
+                extra={"side": str(side or ""), "identifier": str(identifier or "")},
+            )
+        except Exception:
+            pass
+    return False
+
+
 def _place_buy_order(self, ticker, krw_amount, session_id=0, source="auto_buy", identifier=""):
     client_id = str(identifier or f"buy-{uuid.uuid4().hex[:16]}")
     if self._is_paper_mode():

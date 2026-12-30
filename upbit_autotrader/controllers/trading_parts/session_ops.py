@@ -81,6 +81,13 @@ def start_trading(self):
             QMessageBox.warning(self, "경고", "페이퍼 잔고가 0원입니다. 초기 시드를 확인해주세요.")
             self.is_running = False
             return
+        # ISSUE-006: 페이퍼 체결은 즉시·전량 체결이며 부분체결·대기 상태가
+        # 재현되지 않는다. 실전 편차를 줄이려고 시작 시점에 한 번 고지한다.
+        if hasattr(self, "log"):
+            try:
+                self.log("[PAPER] 모의체결은 즉시·전량 체결입니다. 부분체결/미체결 대기는 실전과 다를 수 있습니다.")
+            except Exception:
+                pass
         if float(getattr(self, "initial_balance", 0.0) or 0.0) <= 0:
             self.initial_balance = float(self.balance)
     if not self._is_paper_mode() and not bool(getattr(self, "persist_reconciliation_state", False)):

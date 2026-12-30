@@ -257,39 +257,73 @@ class UpbitAccountMixin:
             params["currency"] = str(currency).upper().replace("KRW-", "").strip()
         return params
 
-    def get_deposits(
-        self,
+    @staticmethod
+    def _deposit_history_params(
         currency: Optional[str] = None,
+        state: Optional[str] = None,
+        uuids: Optional[List[str]] = None,
+        txids: Optional[List[str]] = None,
         limit: int = 100,
         page: int = 1,
         order_by: str = "desc",
-    ) -> List[Dict[str, Any]]:
-        """GET /v1/deposits - 입금 목록 조회 (읽기 전용)."""
+    ) -> Dict[str, Any]:
+        """입출금 목록 조회 공통 쿼리 (공식 스펙: state·uuids[]·txids[] 지원).
+
+        2026-12-21부터 입금 조회 응답에 ``state_reason``·``required_action``이
+        추가되고, 2027-01-14부터 ``SCREENING``·``WAITING_REFUND`` 상태가
+        추가되므로 상태 필터는 원문 그대로 전달한다.
+        """
         params: Dict[str, Any] = {
             "limit": max(1, min(100, int(limit))),
             "page": max(1, int(page)),
             "order_by": str(order_by or "desc").lower(),
         }
         if currency:
-            params["currency"] = str(currency).upper().replace("KRW-", "")
+            params["currency"] = str(currency).upper().replace("KRW-", "").strip() or None
+            if not params["currency"]:
+                params.pop("currency")
+        if state:
+            params["state"] = str(state).strip()
+        for key, values in (("uuids[]", uuids), ("txids[]", txids)):
+            if values:
+                cleaned = [str(v).strip() for v in values if str(v or "").strip()]
+                if cleaned:
+                    params[key] = cleaned
+        return params
+
+    def get_deposits(
+        self,
+        currency: Optional[str] = None,
+        state: Optional[str] = None,
+        uuids: Optional[List[str]] = None,
+        txids: Optional[List[str]] = None,
+        limit: int = 100,
+        page: int = 1,
+        order_by: str = "desc",
+    ) -> List[Dict[str, Any]]:
+        """GET /v1/deposits - 입금 목록 조회 (읽기 전용)."""
+        params = self._deposit_history_params(
+            currency=currency, state=state, uuids=uuids, txids=txids,
+            limit=limit, page=page, order_by=order_by,
+        )
         res = self._request("GET", "/v1/deposits", params=params, rate_group="exchange")
         return list(res) if isinstance(res, list) else []
 
     def get_withdraws(
         self,
         currency: Optional[str] = None,
+        state: Optional[str] = None,
+        uuids: Optional[List[str]] = None,
+        txids: Optional[List[str]] = None,
         limit: int = 100,
         page: int = 1,
         order_by: str = "desc",
     ) -> List[Dict[str, Any]]:
         """GET /v1/withdraws - 출금 목록 조회 (읽기 전용, 자동 출금 없음)."""
-        params: Dict[str, Any] = {
-            "limit": max(1, min(100, int(limit))),
-            "page": max(1, int(page)),
-            "order_by": str(order_by or "desc").lower(),
-        }
-        if currency:
-            params["currency"] = str(currency).upper().replace("KRW-", "")
+        params = self._deposit_history_params(
+            currency=currency, state=state, uuids=uuids, txids=txids,
+            limit=limit, page=page, order_by=order_by,
+        )
         res = self._request("GET", "/v1/withdraws", params=params, rate_group="exchange")
         return list(res) if isinstance(res, list) else []
 
@@ -302,11 +336,35 @@ class UpbitAccountMixin:
             "GET", "/v1/withdraws/chance", params={"currency": cur}, rate_group="exchange"
         )
 
-    def get_deposit_address(self, currency: str) -> Optional[Dict[str, Any]]:
-        """GET /v1/deposit/address?currency={currency} - 입금 주소 조회 (읽기 전용)."""
+    def get_deposit_address(
+        self, currency: str, net_type: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """GET /v1/deposits/coin_address - 개별 입금 주소 조회 (읽기 전용).
+
+        공식 스펙 경로(``/v1/deposits/coin_address``)를 사용한다. 기존에
+        사용하던 ``/v1/deposit/address``는 문서에 없는 경로라 404가 발생한다.
+        ``net_type``(예 ``BTC``)을 주면 해당 네트워크 주소를 조회한다.
+        """
         cur = str(currency or "").upper().replace("KRW-", "").strip()
         if not cur:
             return None
+        params: Dict[str, Any] = {"currency": cur}
+        if net_type:
+            params["net_type"] = str(net_type).strip()
         return self._request(
-            "GET", "/v1/deposit/address", params={"currency": cur}, rate_group="exchange"
+            "GET", "/v1/deposits/coin_address", params=params, rate_group="exchange"
         )
+
+    def get_deposit_addresses(
+        self, currency: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """GET /v1/deposits/coin_addresses - 전체 입금 주소 목록 조회 (읽기 전용)."""
+        params: Dict[str, Any] = {}
+        if currency:
+            cur = str(currency).upper().replace("KRW-", "").strip()
+            if cur:
+                params["currency"] = cur
+        res = self._request(
+            "GET", "/v1/deposits/coin_addresses", params=params or None, rate_group="exchange"
+        )
+        return list(res) if isinstance(res, list) else []

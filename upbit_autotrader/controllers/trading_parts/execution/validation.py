@@ -73,9 +73,11 @@ def _validate_live_order_request(self, ticker, side, *, notional_krw=0.0, qty=0.
     else:
         if not _supports_order_type(chance, "sell", "market"):
             return False, f"[{ticker}] 업비트 주문 정책상 시장가 매도(market)를 지원하지 않습니다.", chance
-        min_total = 5000.0 if str(ticker).startswith("KRW-") else 0.0
+        min_total = _extract_min_total(chance, "ask", 5000.0 if str(ticker).startswith("KRW-") else 0.0)
         est_notional = float(qty or 0.0) * max(0.0, float(ref_price or 0.0))
-        if min_total > 0 and est_notional > 0 and est_notional + 1e-8 < min_total:
+        if min_total > 0 and est_notional + 1e-8 < min_total:
+            if est_notional <= 0:
+                return False, f"[{ticker}] 매도 추정금액을 확인할 수 없어 최소주문금액({min_total:,.0f}) 검증을 통과하지 못했습니다", chance
             return False, f"[{ticker}] 업비트 최소 주문금액 미만 추정 ({est_notional:,.0f} < {min_total:,.0f})", chance
 
     return True, "", chance

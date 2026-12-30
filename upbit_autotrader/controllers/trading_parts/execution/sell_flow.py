@@ -12,6 +12,7 @@ from upbit_autotrader.execution.execution_model import (
 from upbit_autotrader.strategies.meta_signal import StrategyPerformanceTracker
 from upbit_autotrader.ui.formatting import format_price
 
+from .twap import _start_twap_sell
 from .validation import (
     _market_regime_fields_dict,
     _sell_order_has_fill,
@@ -49,8 +50,6 @@ def execute_sell(self, ticker, reason):
     market_regime_fields = _market_regime_fields_dict(self._capture_market_regime_fields(info))
     exec_cfg = self._get_execution_config()
     execution_plan = plan_execution(exec_cfg, notional, realized_vol_pct=0.0, force_mode=self._execution_mode())
-    if execution_plan.mode == "twap_market":
-        self.log(f"[{ticker}] 매도 TWAP는 현재 단일 시장가로 실행합니다.")
     can_order, order_err, _chance = _validate_live_order_request(
         self,
         ticker,
@@ -62,8 +61,33 @@ def execute_sell(self, ticker, reason):
         self.log(order_err)
         return
 
+    if execution_plan.mode == "twap_market" and len(execution_plan.slice_notionals) > 1:
+        started = _start_twap_sell(
+            self,
+            ticker=ticker,
+            curr_price=curr_price,
+            qty_total=qty,
+            slices=execution_plan.slice_notionals,
+            session_id=session_id,
+        )
+        if started:
+            return
+        self.log(f"[{ticker}] TWAP 매도 시작 실패, 단일 시장가로 fallback")
+        info["last_execution_mode_actual"] = "single_market"
+        info["last_execution_fallback_reason"] = "twap_start_failed"
+
+    import uuid as _uuid
+
+    from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+        _fn_supports_kw,
+    )
+
+    sell_client_id = f"sell-{_uuid.uuid4().hex[:16]}"
+    place_kwargs = {"side": "SELL", "session_id": session_id, "source": "auto_sell"}
+    if _fn_supports_kw(self._place_sell_order, "identifier"):
+        place_kwargs["identifier"] = sell_client_id
     try:
-        ok, result, err_msg = self._place_sell_order(ticker, qty, side="SELL", session_id=session_id, source="auto_sell")
+        ok, result, err_msg = self._place_sell_order(ticker, qty, **place_kwargs)
         if ok and result and "uuid" in result:
             if hasattr(self.order_service, "update_pending"):
                 self.order_service.update_pending(
@@ -73,6 +97,9 @@ def execute_sell(self, ticker, reason):
                     sell_reason=str(reason or "매도"),
                     context_label="매도",
                     execution_mode="single_market" if execution_plan.mode == "twap_market" else str(execution_plan.mode),
+                    execution_mode_requested=str(self._execution_mode()),
+                    execution_mode_actual="single_market" if execution_plan.mode == "twap_market" else str(execution_plan.mode),
+                    execution_fallback_reason=str(info.get("last_execution_fallback_reason", "")),
                     expected_slippage_bps=float(execution_plan.expected_slippage_bps),
                     strategy_score=float(info.get("last_strategy_score", 0.0) or 0.0),
                     meta_score=float(info.get("last_meta_score", 0.0) or 0.0),
@@ -87,8 +114,22 @@ def execute_sell(self, ticker, reason):
         else:
             self.log(f"[ERROR] 매도 주문 실패: {err_msg} / {result}")
     except Exception as e:
-        self.order_service.clear_pending(ticker, side="SELL")
-        self.log(f"[ERROR] 매도 주문 실패: {e}")
+        from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+            _recover_uncertain_order,
+        )
+
+        recovered = _recover_uncertain_order(
+            self,
+            ticker,
+            side="SELL",
+            identifier=sell_client_id,
+            session_id=session_id,
+            source="auto_sell",
+            reason=f"sell_order_exception:{e}",
+        )
+        if not recovered:
+            self.order_service.clear_pending(ticker, side="SELL")
+            self.log(f"[ERROR] 매도 주문 실패: {e}")
         self.logger.error(f"매도 주문 실패 ({ticker}): {e}")
 
 
@@ -123,14 +164,18 @@ def _execute_partial_sell(self, ticker, qty, reason, level=None):
         return False
 
     session_id = getattr(self, "_active_session_id", 0)
+    import uuid as _uuid
+
+    from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+        _fn_supports_kw as _supports_kw,
+    )
+
+    partial_client_id = f"psell-{_uuid.uuid4().hex[:16]}"
+    partial_kwargs = {"side": "PARTIAL_SELL", "session_id": session_id, "source": "partial_sell"}
+    if _supports_kw(self._place_sell_order, "identifier"):
+        partial_kwargs["identifier"] = partial_client_id
     try:
-        ok, result, err_msg = self._place_sell_order(
-            ticker,
-            qty,
-            side="PARTIAL_SELL",
-            session_id=session_id,
-            source="partial_sell",
-        )
+        ok, result, err_msg = self._place_sell_order(ticker, qty, **partial_kwargs)
         if ok and result and "uuid" in result:
             if hasattr(self.order_service, "update_pending"):
                 self.order_service.update_pending(
@@ -154,8 +199,22 @@ def _execute_partial_sell(self, ticker, qty, reason, level=None):
         self.log(f"[ERROR] 분할 매도 실패: {err_msg} / {result}")
         return False
     except Exception as e:
-        self.order_service.clear_pending(ticker, side="SELL")
-        self.log(f"[ERROR] 분할 매도 실패: {e}")
+        from upbit_autotrader.controllers.trading_parts.order_api.placement import (
+            _recover_uncertain_order,
+        )
+
+        recovered = _recover_uncertain_order(
+            self,
+            ticker,
+            side="PARTIAL_SELL",
+            identifier=partial_client_id,
+            session_id=session_id,
+            source="partial_sell",
+            reason=f"partial_sell_exception:{e}",
+        )
+        if not recovered:
+            self.order_service.clear_pending(ticker, side="SELL")
+            self.log(f"[ERROR] 분할 매도 실패: {e}")
         self.logger.error(f"분할 매도 실패 ({ticker}): {e}")
         return False
 
@@ -193,6 +252,14 @@ def _check_partial_sell_execution(self, ticker, uuid, qty, reason, level=None, r
                     session_id=session_id,
                     source="_check_partial_sell_execution",
                 )
+                return
+            # ISSUE-004: 비터미널 세션 불일치도 주기 리컨실을 기다리지 않고 즉시 1회 재조회한다.
+            reconcile_now = getattr(self, "_reconcile_pending_orders", None)
+            if callable(reconcile_now):
+                try:
+                    reconcile_now(force=False)
+                except Exception:
+                    pass
             return
 
         if terminal_with_fill:
@@ -358,6 +425,15 @@ def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=N
                     session_id=session_id,
                     source="check_sell_execution",
                 )
+                return
+            # ISSUE-004: 비터미널 세션 불일치도 주기 리컨실(최대 10초)을 기다리지 않고
+            # 즉시 1회 재조회한다. singleShot 체인이 끊긴 상태라 직접 호출이 안전하다.
+            reconcile_now = getattr(self, "_reconcile_pending_orders", None)
+            if callable(reconcile_now):
+                try:
+                    reconcile_now(force=False)
+                except Exception:
+                    pass
             return
 
         if terminal_with_fill:
@@ -514,6 +590,9 @@ def check_sell_execution(self, ticker, uuid, reason, retry_count=0, session_id=N
                 self.order_service.clear_pending(ticker)
             if callable(mark_reconciliation):
                 mark_reconciliation()
+            schedule_twap = getattr(self, "_schedule_next_twap_sell_slice", None)
+            if str((pending or {}).get("execution_mode", "")) == "twap_market" and callable(schedule_twap):
+                schedule_twap(ticker)
         elif state == "cancel":
             if callable(transition_pending):
                 transition_pending(ticker, "cancel", reason="sell_execution_cancel", side="SELL")

@@ -168,6 +168,9 @@ class TraderTradingController(ControllerTypeBase):
     _start_twap_buy = _execution_flow_ops._start_twap_buy
     _run_next_twap_buy_slice = _execution_flow_ops._run_next_twap_buy_slice
     _schedule_next_twap_buy_slice = _execution_flow_ops._schedule_next_twap_buy_slice
+    _start_twap_sell = _execution_flow_ops._start_twap_sell
+    _run_next_twap_sell_slice = _execution_flow_ops._run_next_twap_sell_slice
+    _schedule_next_twap_sell_slice = _execution_flow_ops._schedule_next_twap_sell_slice
     _reconcile_terminal_pending = _execution_flow_ops._reconcile_terminal_pending
     _resolve_timeout_pending = _execution_flow_ops._resolve_timeout_pending
     _reconcile_pending_orders = _execution_flow_ops._reconcile_pending_orders

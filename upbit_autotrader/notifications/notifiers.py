@@ -57,10 +57,23 @@ class DiscordNotifier:
         self._queue: queue.Queue = queue.Queue()
         self._stop = False
         self._thread: threading.Thread | None = None
+        # ISSUE-008: 전송 실패 관측용 카운터. send()는 적재만 보장하므로
+        # 실제 도달 실패는 여기서 누적해 운영자가 확인할 수 있게 한다.
+        self._failed_count = 0
+        self._last_error = ""
 
         if self.enabled:
             self._thread = threading.Thread(target=self._worker, daemon=True, name="DiscordNotifyThread")
             self._thread.start()
+
+    def stats(self) -> Dict[str, Any]:
+        """전송 실패 누적 횟수와 마지막 오류를 반환한다."""
+        return {
+            "enabled": bool(self.enabled),
+            "queued": int(self._queue.qsize()),
+            "failed_count": int(self._failed_count),
+            "last_error": str(self._last_error or ""),
+        }
 
     def _worker(self):
         while not self._stop:
@@ -79,6 +92,8 @@ class DiscordNotifier:
 
                     requests.post(self.webhook_url, json=payload, timeout=10)
                 except Exception as e:
+                    self._failed_count += 1
+                    self._last_error = str(e)
                     logging.warning(f"Discord 알림 실패: {e}")
             except queue.Empty:
                 continue
@@ -142,12 +157,19 @@ class DiscordNotifier:
 class TelegramNotifier:
     """텔레그램 봇 알림"""
     
+    #: 큐 상한. 워커가 멈춰도 무한 적재로 메모리를 갉아먹지 않게 한다.
+    MAX_QUEUE = 100
+
     def __init__(self, bot_token: str, chat_id: str):
         self.bot_token = bot_token
         self.chat_id = chat_id
         self.enabled = bool(bot_token and chat_id)
-        self._queue = queue.Queue()
+        self._queue: queue.Queue = queue.Queue(maxsize=self.MAX_QUEUE)
         self._stop = False
+        # ISSUE-008: 전송 실패·큐 오버플로 관측용 카운터.
+        self._failed_count = 0
+        self._dropped_count = 0
+        self._last_error = ""
         
         if self.enabled:
             self._thread = threading.Thread(target=self._worker, daemon=True)
@@ -162,23 +184,59 @@ class TelegramNotifier:
                 
                 if requests:
                     url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
-                    requests.post(url, data={
-                        'chat_id': self.chat_id,
-                        'text': text,
-                        'parse_mode': 'Markdown'
-                    }, timeout=5)
+                    try:
+                        requests.post(url, data={
+                            'chat_id': self.chat_id,
+                            'text': text,
+                            'parse_mode': 'Markdown'
+                        }, timeout=5)
+                    except Exception as e:
+                        self._failed_count += 1
+                        self._last_error = str(e)
+                        logging.warning(f"텔레그램 전송 실패: {e}")
             except queue.Empty:
                 continue
             except Exception as e:
                 logging.warning(f"텔레그램 전송 실패: {e}")
-    
+
+    def stats(self) -> Dict[str, Any]:
+        """큐·전송 실패·드롭 누적 현황을 반환한다."""
+        return {
+            "enabled": bool(self.enabled),
+            "queued": int(self._queue.qsize()),
+            "failed_count": int(self._failed_count),
+            "dropped_count": int(self._dropped_count),
+            "last_error": str(self._last_error or ""),
+        }
+
     def send(self, message: str):
-        if self.enabled:
-            self._queue.put(message)
+        if not self.enabled:
+            return
+        try:
+            self._queue.put_nowait(message)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            self._dropped_count += 1
+            try:
+                self._queue.put_nowait(message)
+            except queue.Full:
+                self._dropped_count += 1
     
     def stop(self):
         self._stop = True
-        self._queue.put(None)
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+                self._queue.put_nowait(None)
+            except queue.Empty:
+                pass
+            except queue.Full:
+                pass
 
 
 class EmailNotifier:
