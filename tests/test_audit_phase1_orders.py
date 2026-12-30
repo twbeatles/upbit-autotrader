@@ -13,8 +13,9 @@ from PySide6.QtWidgets import QApplication
 
 from upbit_autotrader.controllers.batch_controller import TraderBatchController
 from upbit_autotrader.controllers.trading_controller import TraderTradingController
-from upbit_autotrader.controllers.trading_parts.execution import validation as validation_mod
-from upbit_autotrader.controllers.trading_parts.order_api import placement as placement_mod
+from upbit_autotrader.controllers.trading_parts.order_api import (
+    placement as placement_mod,
+)
 from upbit_autotrader.controllers.ui_parts import order_ticket_ops, row_action_ops
 from upbit_autotrader.services.order_service import UpbitOrderService
 

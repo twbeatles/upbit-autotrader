@@ -5,8 +5,6 @@ import threading
 import time
 from types import SimpleNamespace
 
-import pandas as pd
-
 from upbit_autotrader.backtesting.engine import BacktestResult, UpbitBacktestEngine
 from upbit_autotrader.controllers.batch_controller import TraderBatchController
 from upbit_autotrader.market_regime.engine import (

@@ -38,6 +38,8 @@ def _fallback_place_market_order(self, kind, ticker, amount_or_qty, *, side, ses
     try:
         from upbit_autotrader.controllers.trading_parts.order_api.placement import (
             _create_order_confirm_first as _confirm_first,
+        )
+        from upbit_autotrader.controllers.trading_parts.order_api.placement import (
             _fn_supports_kw as _supports_kw,
         )
     except ImportError:

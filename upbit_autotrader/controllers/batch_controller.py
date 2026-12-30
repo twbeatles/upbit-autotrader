@@ -8,8 +8,8 @@ from upbit_autotrader.controllers._type_support import ControllerTypeBase
 from upbit_autotrader.controllers.batch_parts import batch_ops as _batch_ops
 from upbit_autotrader.services.holdings_service import (
     get_account_holdings as get_account_holdings_v2,
-    get_paper_price_map,
 )
+from upbit_autotrader.services.holdings_service import get_paper_price_map
 
 try:
     import pyupbit

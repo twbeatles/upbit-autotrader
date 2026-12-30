@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import QTableWidgetItem
 from typing import Any
+
+from PySide6.QtWidgets import QTableWidgetItem
 
 from upbit_autotrader.core.config import Config
 from upbit_autotrader.ui.formatting import format_price
